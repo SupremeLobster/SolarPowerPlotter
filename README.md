@@ -6,7 +6,7 @@ Solarview 3.0.0 requires a valid QNAP QTS session for every dashboard, chart, AP
 
 Solarview runs FastAPI on Uvicorn with one worker. Start the server with `python SolarPowerPlotterWeb.py` after setting the environment variables in the Compose example. A single process keeps one inverter polling loop and one SQLite writer. Multiple Uvicorn workers would each poll the same inverter.
 
-The collector and QTS session checks use independent asynchronous HTTP clients. Each can wait for a device without blocking other requests. Synchronous SQLite operations and Matplotlib rendering run in worker threads. The collector starts with the FastAPI lifespan and stops before the database closes.
+The collector and QTS session checks use independent asynchronous HTTP clients. Each can wait for a device without blocking other requests. SQLite operations run in worker threads. The browser draws the chart using JSON from `/api/history`, which also provides CSV downloads with `?format=csv`. The collector starts with the FastAPI lifespan and stops before the database closes.
 
 ## Code map
 
@@ -17,7 +17,7 @@ The collector and QTS session checks use independent asynchronous HTTP clients. 
 | `inverter.py` | Poll the inverter, parse power readings and retry after outages |
 | `storage.py` | Manage SQLite, import legacy readings and enforce retention |
 | `routes.py` | Validate request parameters and serve the read-only API |
-| `reports.py` | Summarize readings, cache charts and produce CSV and PNG output |
+| `reports.py` | Summarize readings, cache charts and stream CSV exports |
 | `qts.py` | Verify NAS sessions and handle login and logout |
 | `devices.py` | Share HTTP client settings, deadlines and response size limits |
 | `i18n.py` | Load translation catalogs and choose the display language |
@@ -60,7 +60,7 @@ The app runs as UID 10001 and needs write access to the data volume. The web ser
 
 ## Build and update
 
-Use Python 3.14 and Pipenv to refresh dependencies. Run `pipenv lock --clear` and `pipenv requirements --hash > requirements.txt` together. Review the changes, run `pipenv sync` and `pipenv run python -m unittest -v`, then build locally.
+Use Python 3.14 and Pipenv to refresh dependencies. Run `pipenv lock --clear` and `pipenv requirements --hash > requirements.txt` together. Review the changes, run `pipenv sync --dev` and `pipenv run python -m unittest -v`, then build locally. Pillow is used only by the icon tests and stays out of the runtime image.
 
 ```bash
 docker build --pull --no-cache -t solar-local:check .

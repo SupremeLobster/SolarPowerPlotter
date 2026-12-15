@@ -53,7 +53,8 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.store.close()
         self.store = storage.Readings(self.path)
         solar.app.state.reports = reports.Reports(self.store)
-        self.assertEqual((await self.client.get("/currentPower")).text, "123")
+        history = (await self.client.get("/api/history")).json()
+        self.assertEqual(history["points"], [[self.now - storage.YEAR + 10, 123]])
         self.store.record(self.now + 10, None)
         self.assertEqual(self.store.recent(24), [])
 
@@ -94,22 +95,17 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             len((await self.client.get(url + "&format=csv")).content.splitlines()), count + 1
         )
 
-    async def test_reports_refresh_on_replacement_and_expiry(self) -> None:
-        """Verify chart and PNG invalidation even when the last timestamp is unchanged."""
+    def test_reports_refresh_on_replacement_and_expiry(self) -> None:
+        """Invalidate the cached chart even when the last timestamp is unchanged."""
         charts = reports.Reports(self.store)
-        with patch.object(reports, "render_png", side_effect=[b"first", b"second", b"empty"]):
-            self.store.record(self.now, 123)
-            self.assertEqual(charts.plot(), b"first")
-            self.assertEqual(charts.plot(), b"first")
-            self.assertEqual(json.loads(charts.recent_chart(1))["average"], 123)
+        self.store.record(self.now, 123)
+        self.assertEqual(json.loads(charts.recent_chart(1))["average"], 123)
 
-            self.store.record(self.now, 456)
-            self.assertEqual(charts.plot(), b"second")
-            self.assertEqual(json.loads(charts.recent_chart(1))["average"], 456)
+        self.store.record(self.now, 456)
+        self.assertEqual(json.loads(charts.recent_chart(1))["average"], 456)
 
-            self.store.record(self.now + storage.YEAR, None)
-            self.assertEqual(charts.plot(), b"empty")
-            self.assertEqual(json.loads(charts.recent_chart(1))["points"], [])
+        self.store.record(self.now + storage.YEAR, None)
+        self.assertEqual(json.loads(charts.recent_chart(1))["points"], [])
 
     async def test_calendar(self) -> None:
         """Keep historical calendar days separate from the rolling time window."""
@@ -148,12 +144,10 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         ) as client:
             self.assertEqual(await inverter.fetch_data(client), 123)
             self.assertFalse(client.follow_redirects)
-        for route in ("/", "/api/history", "/currentPower", "/maxPowerLast12h", "/plot.png"):
+        for route in ("/", "/api/history", "/api/history?format=csv"):
             page = await self.client.get(route)
             self.assertEqual(page.status_code, 200)
             self.assertNotIn(b"test-only", page.content)
-            if route == "/plot.png":
-                self.assertTrue(page.content.startswith(b"\x89PNG"))
             self.assertEqual((await self.client.post(route)).status_code, 405)
 
     async def test_legacy_rejects_unexpected_types(self) -> None:
@@ -188,15 +182,11 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(all(catalog.values()))
                 self.assertIn("{time}", catalog["updated"])
 
-    def test_plot_language(self) -> None:
-        """Never reuse a cached plot in another language."""
-        charts = reports.Reports(self.store)
-        with patch.object(reports, "render_png", side_effect=[b"en", b"ca"]) as render:
-            self.assertEqual(charts.plot("en"), b"en")
-            self.assertEqual(charts.plot("ca"), b"ca")
-            self.assertEqual(charts.plot("ca"), b"ca")
-            render.assert_called_with([], "ca")
-            self.assertEqual(render.call_count, 2)
+    async def test_retired_endpoints(self) -> None:
+        """Authenticated requests to retired URLs should reach no handler."""
+        for path in ("/currentPower", "/maxPowerLast12h", "/plot.png"):
+            with self.subTest(path=path):
+                self.assertEqual((await self.client.get(path)).status_code, 404)
 
     async def test_installable_dashboard(self) -> None:
         """Check the manifest, rounded icons, maskable icon and service worker type."""

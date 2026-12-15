@@ -54,9 +54,6 @@ class QTSTests(unittest.IsolatedAsyncioTestCase):
         for path in (
             "/api/history",
             "/api/history?format=csv",
-            "/currentPower",
-            "/maxPowerLast12h",
-            "/plot.png",
             "/auth/qts/status",
             "/docs",
             "/openapi.json",
@@ -76,7 +73,7 @@ class QTSTests(unittest.IsolatedAsyncioTestCase):
         self.body = DENIED
         self.assertEqual((await self.client.get("/api/history")).status_code, 401)
         self.body = b"invalid"
-        self.assertEqual((await self.client.get("/plot.png")).status_code, 503)
+        self.assertEqual((await self.client.get("/api/history?format=csv")).status_code, 503)
         self.assertEqual(len(self.calls), 4)
         for call in self.calls:
             self.assertEqual(str(call.url), "https://internal.example.org/cgi-bin/authLogin.cgi")

@@ -52,10 +52,5 @@
   "checkError": "Could not check the QTS session. Retrying…",
   "notConfigured": "QTS login is not configured.",
   "description": "Monitor live solar power and explore generation history.",
-  "csv": "Time (Europe/Madrid),Power (W)",
-  "plot": "Solar Power Generation",
-  "xAxis": "Time (last 24 hours)",
-  "yAxis": "Power (W)",
-  "plotPeak": "Peak (12h)",
-  "plotLast": "Last"
+  "csv": "Time (Europe/Madrid),Power (W)"
 }

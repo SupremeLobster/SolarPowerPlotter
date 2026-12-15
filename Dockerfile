@@ -1,7 +1,7 @@
 FROM python:3.14-alpine
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
-    DATA_FILE=/data/data.sqlite3 MPLCONFIGDIR=/tmp/matplotlib
+    DATA_FILE=/data/data.sqlite3
 WORKDIR /app
 
 RUN apk upgrade --no-cache && apk add --no-cache tzdata && mkdir /data && chown 10001:10001 /data

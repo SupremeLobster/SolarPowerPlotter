@@ -52,10 +52,5 @@
   "checkError": "No s’ha pogut verificar la sessió del QTS. S’està tornant a provar…",
   "notConfigured": "L’inici de sessió del QTS no està configurat.",
   "description": "Consulta la potència solar en directe i l’historial de producció.",
-  "csv": "Hora (Europe/Madrid),Potència (W)",
-  "plot": "Potència solar generada",
-  "xAxis": "Hora (últimes 24 hores)",
-  "yAxis": "Potència (W)",
-  "plotPeak": "Màxima (12 h)",
-  "plotLast": "Última"
+  "csv": "Hora (Europe/Madrid),Potència (W)"
 }

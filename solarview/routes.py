@@ -4,10 +4,10 @@ import datetime as dt
 import time
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import PlainTextResponse, Response, StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
 from .i18n import language
-from .reports import Reports, chart_data, csv_rows, peak_12h
+from .reports import Reports, chart_data, csv_rows
 from .storage import YEAR
 
 router = APIRouter()
@@ -60,26 +60,3 @@ def history(request: Request) -> Response:
         media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
-
-
-@router.get("/currentPower", response_class=PlainTextResponse)
-def current_power(request: Request) -> str:
-    """Return the latest watt reading as plain text, or the literal None if empty."""
-    _, row = request.app.state.reports.store.snapshot()
-    return str(row[1] if row else None)
-
-
-@router.get("/maxPowerLast12h", response_class=PlainTextResponse)
-def max_power_last_12h(request: Request) -> str:
-    """Return the 12-hour peak and its Madrid timestamp in the legacy text format."""
-    rows = request.app.state.reports.store.recent(12)
-    if not rows:
-        return "None W at None"
-    t, watts = peak_12h(rows)
-    return f"{watts} W at {dt.datetime.fromtimestamp(t)}"
-
-
-@router.get("/plot.png")
-def plot_png(request: Request) -> Response:
-    """Return the cached PNG for clients using the original plot endpoint."""
-    return Response(request.app.state.reports.plot(language(request)), media_type="image/png")
