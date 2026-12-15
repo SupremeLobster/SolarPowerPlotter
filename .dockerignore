@@ -1,0 +1,6 @@
+*
+!requirements.txt
+!SolarPowerPlotterWeb.py
+!run_waitress.sh
+!static/
+!templates/

@@ -1,0 +1,27 @@
+services:
+  solar-power-plotter:
+    image: supremelobsterdocker/solar-power-plotter:2.1.0
+    environment:
+      INVERTER_USER: ''
+      INVERTER_URL: 'https://inverter.example/status.html'
+      INVERTER_PASSWORD: ''
+      DATA_FILE: /data/data.sqlite3
+    volumes:
+      - solar-data:/data
+    ports:
+      - "5000:5000"
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 96
+    restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: "2m"
+        max-file: "3"
+
+volumes:
+  solar-data:

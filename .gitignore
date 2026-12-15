@@ -1,0 +1,19 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+*.sqlite3*
+*.pkl
+.secrets/
+# Local deployment files contain inverter credentials.
+compose*.yaml
+compose*.yml
+!compose.example.yaml
+docker-compose*.yaml
+docker-compose*.yml
+*.pem
+*.key
+.venv/
+.aws/
+.agents/
+.codex/

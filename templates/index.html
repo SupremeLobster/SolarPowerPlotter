@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Solarview · Power dashboard</title>
+    <meta name="theme-color" content="#f6f7f8" />
+    <meta name="apple-mobile-web-app-title" content="Solarview" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <link rel="manifest" href="/static/manifest.webmanifest" />
+    <link rel="icon" href="/static/icon-192.png" />
+    <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/static/dashboard.css" />
+    <script defer src="/static/dashboard.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1>
+        <svg viewBox="0 0 36 36" aria-hidden="true">
+          <circle cx="18" cy="18" r="8" fill="currentColor" />
+          <path
+            d="M18 2v4m0 24v4M2 18h4m24 0h4M7 7l3 3m16 16 3 3M7 29l3-3m16-16 3-3"
+          /></svg
+        >Solarview
+      </h1>
+      <div id="status" role="status">Connecting</div>
+      <button
+        id="theme"
+        title="Toggle dark mode"
+        aria-label="Dark mode"
+        aria-pressed="false"
+      >
+        <svg viewBox="0 0 24 24">
+          <path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z" />
+        </svg>
+      </button>
+    </header>
+    <main>
+      <section class="hero">
+        <h2>
+          <svg viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-12h-7Z" /></svg
+          ><span id="label">Current power</span>
+        </h2>
+        <div class="reading"><strong id="power">—</strong> W</div>
+        <div id="stamp">Waiting for the inverter</div>
+      </section>
+      <section class="card">
+        <div class="toolbar">
+          <h2>Power generation</h2>
+          <div class="ranges" aria-label="Time range" role="group">
+            <button aria-pressed="true">1h</button><button>6h</button
+            ><button>12h</button><button>24h</button>
+          </div>
+          <label class="calendar" title="Browse a day">
+            <svg viewBox="0 0 24 24">
+              <rect x="3" y="5" width="18" height="16" rx="3" />
+              <path d="M7 3v4m10-4v4M3 10h18" />
+            </svg>
+            <input id="day" type="date" aria-label="Browse a day" />
+          </label>
+          <a
+            id="download"
+            href="/api/history?hours=1&format=csv"
+            title="Download readings as CSV"
+            aria-label="Download readings as CSV"
+          >
+            <svg viewBox="0 0 24 24">
+              <path
+                d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"
+              />
+            </svg>
+          </a>
+        </div>
+        <div
+          id="chart"
+          tabindex="0"
+          aria-label="Power in watts. Use arrow keys to inspect readings."
+        >
+          <canvas></canvas>
+          <div id="empty">Loading readings…</div>
+          <output hidden></output>
+        </div>
+        <div class="summary">
+          <div>
+            <i
+              ><svg viewBox="0 0 24 24">
+                <path d="m2 19 8-15 5 9 3-5 5 11Z" /></svg
+            ></i>
+            <div>Peak power<strong id="peak">—</strong></div>
+          </div>
+          <div>
+            <i
+              ><svg viewBox="0 0 24 24">
+                <path d="M3 12h18M6 17v3m6-4v4m6-3v3M6 8V6m6 2V3m6 5V5" /></svg
+            ></i>
+            <div>Average power<strong id="average">—</strong></div>
+          </div>
+          <div>
+            <i
+              ><svg viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5" /></svg
+            ></i>
+            <div>Readings<strong id="count">—</strong></div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer>
+      Times shown in Europe/Madrid
+      <button id="install" hidden>Install Solarview</button>
+      <p id="ios-install" hidden>To install Solarview, tap Share → Add to Home Screen in Safari.</p>
+    </footer>
+  </body>
+</html>
