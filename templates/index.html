@@ -64,20 +64,25 @@
             <button aria-pressed="true">1h</button><button>6h</button
             ><button>12h</button><button>24h</button>
           </div>
-          <button
-            type="button"
-            class="calendar"
-            aria-haspopup="dialog"
-            aria-controls="date-picker"
-            disabled
-            aria-label="Browse a day"
-            title="Browse a day"
-          >
-            <svg viewBox="0 0 24 24">
-              <rect x="3" y="5" width="18" height="16" rx="3" />
-              <path d="M7 3v4m10-4v4M3 10h18" />
-            </svg>
-          </button>
+          <div class="date-control">
+            <button
+              type="button"
+              class="calendar"
+              aria-label="Browse a day"
+              title="Browse a day"
+            >
+              <svg viewBox="0 0 24 24">
+                <rect x="3" y="5" width="18" height="16" rx="3" />
+                <path d="M7 3v4m10-4v4M3 10h18" />
+              </svg>
+            </button>
+            <input
+              id="day"
+              type="date"
+              aria-label="Select date"
+              tabindex="-1"
+            />
+          </div>
           <a
             id="download"
             href="/api/history?hours=1&format=csv"
@@ -131,21 +136,5 @@
         To install Solarview, tap Share → Add to Home Screen in Safari.
       </p>
     </footer>
-    <dialog id="date-picker" aria-label="Browse a day">
-      <div class="month-nav">
-        <button id="previous-month" aria-label="Previous month">‹</button>
-        <strong id="month" aria-live="polite"></strong>
-        <button id="next-month" aria-label="Next month">›</button>
-      </div>
-      <div class="weekdays" aria-hidden="true">
-        <span>Mo</span><span>Tu</span><span>We</span><span>Th</span>
-        <span>Fr</span><span>Sa</span><span>Su</span>
-      </div>
-      <div id="days"></div>
-      <div class="date-actions">
-        <button id="today">Today</button>
-        <button id="cancel-date">Cancel</button>
-      </div>
-    </dialog>
   </body>
 </html>
