@@ -84,7 +84,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         url = "/api/history?hours=24"
         result = (await self.client.get(url)).json()
         self.assertLessEqual(len(result["points"]), 1202)
-        self.assertEqual(max(v for t, v in result["points"]), 1234)
+        self.assertEqual(max(v for _, v in result["points"]), 1234)
         self.assertEqual(result["count"], count)
         with patch.object(reports, "chart_data", side_effect=AssertionError):
             self.assertEqual((await self.client.get(url)).json(), result)
@@ -187,8 +187,9 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         """Confirm shutdown closes the NAS client and finishes the pending database write."""
         collected = asyncio.Event()
 
-        async def sample(inverter: httpx.AsyncClient) -> int:
-            """Signal that polling started and supply a known reading in watts."""
+        async def sample(client: httpx.AsyncClient) -> int:
+            """Verify the collector has an open client and supply a known reading in watts."""
+            self.assertFalse(client.is_closed)
             collected.set()
             return 888
 

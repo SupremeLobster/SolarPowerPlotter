@@ -32,7 +32,7 @@ def peak_12h(rows: Sequence[Reading]) -> Reading:
 
 def chart_data(rows: Sequence[Reading], start: int, end: int, live: bool) -> str:
     """Serialize a chart with full-range statistics and a reduced set of extrema and endpoints."""
-    result: ChartData = dict(
+    result = ChartData(
         start=start,
         end=end,
         points=[],
