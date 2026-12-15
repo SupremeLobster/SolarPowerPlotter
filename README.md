@@ -24,6 +24,10 @@ The collector and QTS session checks use independent asynchronous HTTP clients. 
 
 The HTML pages live in `templates/`. In `static/`, `dashboard.js` handles refreshes and controls, `chart.js` draws the chart and handles pointer and keyboard input, and `install.js` manages installation prompts. The login page uses `login.js`.
 
+### Appearance
+
+Choose **System**, **Light** or **Dark** in the dashboard header. System follows device theme changes while the app is running and when it resumes. Solarview remembers the choice on this device. Existing light or dark preferences remain in effect until you select System.
+
 ### Display languages
 
 Use the globe menu on the dashboard or Solarview’s sign-in and logout messages to choose Català or English. Solarview initially follows the browser's preferred supported language and falls back to English. A secure, host-only cookie remembers an explicit choice for one year. QTS controls the language inside its login frame, and the browser controls the native date picker.

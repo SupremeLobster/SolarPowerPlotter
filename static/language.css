@@ -1,4 +1,4 @@
-.language {
+.preference {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -13,14 +13,14 @@
   font-size: 13px;
   font-weight: 600;
 }
-.language svg {
+.preference svg {
   width: 17px;
   height: 17px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.7;
 }
-.language select {
+.preference select {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -28,10 +28,10 @@
   cursor: pointer;
   opacity: 0;
 }
-.language:hover {
+.preference:hover {
   border-color: var(--accent, Highlight);
 }
-.language:focus-within {
+.preference:focus-within {
   outline: 2px solid var(--accent, Highlight);
   outline-offset: 2px;
 }

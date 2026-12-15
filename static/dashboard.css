@@ -20,6 +20,16 @@
   --accent: #ee721a;
   --tint: #fff2e4;
 }
+:root.light {
+  color-scheme: light;
+}
+/* Match the system background while the dashboard modules are loading. */
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    --bg: #101821;
+    --ink: #f4f7fa;
+  }
+}
 :root.dark {
   color-scheme: dark;
   --bg: #101821;
@@ -476,5 +486,18 @@ footer {
   }
   .summary > div {
     text-align: center;
+  }
+}
+
+header .theme {
+  padding: 0 12px;
+}
+@media (max-width: 740px) {
+  header .theme {
+    min-width: 40px;
+    padding: 0;
+  }
+  header .theme span {
+    display: none;
   }
 }

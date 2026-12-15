@@ -26,23 +26,52 @@ let timer;
 /** @type {AbortController | null} */
 let controller = null;
 
-/** Update the page, browser chrome and chart together. @param {boolean} dark */
-function applyTheme(dark) {
-  document.documentElement.classList.toggle("dark", dark);
+const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+const theme = /** @type {HTMLSelectElement} */ ($("#theme"));
+
+/** Resolve the selected mode and redraw the chart only if the palette changed. */
+function applyTheme() {
+  const dark =
+    theme.value === "system" ? systemTheme.matches : theme.value === "dark";
+  const root = document.documentElement;
+  if (root.classList.contains(dark ? "dark" : "light")) return;
+  root.classList.toggle("dark", dark);
+  root.classList.toggle("light", !dark);
   $('meta[name="theme-color"]').setAttribute(
     "content",
-    dark ? "#101821" : "#f6f7f8",
+    getComputedStyle(root).getPropertyValue("--bg").trim(),
   );
-  $("#theme").setAttribute("aria-pressed", String(dark));
   chart.draw();
 }
-applyTheme(localStorage.theme === "dark");
-/** Remember the selected theme across visits. */
-$("#theme").onclick = () => {
-  const dark = !document.documentElement.classList.contains("dark");
-  localStorage.theme = dark ? "dark" : "light";
-  applyTheme(dark);
+
+/** Restore the preference, including choices saved by the old dark-mode button. */
+function restoreTheme() {
+  if (!theme.isConnected) return; // Logout removes the dashboard before navigation.
+  const saved = localStorage.getItem("theme");
+  theme.value = saved === "light" || saved === "dark" ? saved : "system";
+  const label = theme.selectedOptions[0].text;
+  $(".theme span").textContent = label;
+  $(".theme").title = t.theme + " · " + label;
+  for (const icon of document.querySelectorAll(".theme [data-mode]"))
+    icon.toggleAttribute(
+      "hidden",
+      icon.getAttribute("data-mode") !== theme.value,
+    );
+  applyTheme();
+}
+
+/** Share the selection with other tabs and installed windows on this origin. */
+theme.onchange = () => {
+  localStorage.setItem("theme", theme.value);
+  restoreTheme();
 };
+window.addEventListener("storage", (event) => {
+  if (event.key === "theme" || event.key === null) restoreTheme();
+});
+restoreTheme();
+systemTheme.addEventListener("change", applyTheme);
+window.addEventListener("focus", applyTheme);
+window.addEventListener("pageshow", restoreTheme);
 
 /** Update the summary and chart from one history response. @param {ChartData} data */
 function render(data) {
@@ -233,7 +262,10 @@ document.addEventListener("visibilitychange", () => {
   clearTimeout(timer);
   if (signingOut) return;
   if (document.hidden) document.body.hidden = true;
-  else refresh();
+  else {
+    restoreTheme();
+    refresh();
+  }
 });
 
 /** Hide readings before the browser caches the page. */

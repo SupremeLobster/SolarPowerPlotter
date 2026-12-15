@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>Solarview · {{ t.dashboard }}</title>
     <meta name="theme-color" content="#f6f7f8" />
     <meta name="apple-mobile-web-app-title" content="Solarview" />
@@ -26,16 +27,25 @@
       </h1>
       <div id="status" role="status">{{ t.connecting }}</div>
       {% include "language.html" %}
-      <button
-        id="theme"
-        title="{{ t.toggleTheme }}"
-        aria-label="{{ t.dark }}"
-        aria-pressed="false"
-      >
-        <svg viewBox="0 0 24 24">
+      <label class="preference theme" title="{{ t.theme }}">
+        <svg data-mode="system" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="2" y="4" width="20" height="13" rx="2" />
+          <path d="M12 17v4m-4 0h8" />
+        </svg>
+        <svg data-mode="light" viewBox="0 0 24 24" aria-hidden="true" hidden>
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1" />
+        </svg>
+        <svg data-mode="dark" viewBox="0 0 24 24" aria-hidden="true" hidden>
           <path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z" />
         </svg>
-      </button>
+        <span aria-hidden="true">{{ t.system }}</span>
+        <select id="theme" aria-label="{{ t.theme }}">
+          <option value="system">{{ t.system }}</option>
+          <option value="light">{{ t.light }}</option>
+          <option value="dark">{{ t.dark }}</option>
+        </select>
+      </label>
       <button
         id="logout"
         type="button"
