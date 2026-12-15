@@ -1,3 +1,4 @@
+import { createCalendar } from "./calendar.js";
 import { createChart } from "./chart.js";
 import "./install.js";
 
@@ -6,7 +7,7 @@ import "./install.js";
 /** Look up a required dashboard element. @param {string} selector */
 const $ = (selector) =>
   /** @type {HTMLElement} */ (document.querySelector(selector));
-const day = /** @type {HTMLInputElement} */ ($("#day"));
+const day = createCalendar(() => selectRange(null));
 /** Format a reading or sample count. @param {number} value */
 const format = (value) => value.toLocaleString("en-US");
 /** Use the inverter timezone for labels. @param {Intl.DateTimeFormatOptions} options */
@@ -45,8 +46,7 @@ $("#theme").onclick = () => {
 /** Update the summary and chart from one history response. @param {ChartData} data */
 function render(data) {
   const { points, live, end, average, count } = data;
-  day.min = data.earliest;
-  day.max = data.today;
+  day.setBounds(data.earliest, data.today);
   const stamp = count ? points[points.length - 1][0] * 1000 : 0;
   $("#status").textContent = day.value
     ? "History"
@@ -179,8 +179,7 @@ async function checkSession() {
 /** Load a preset range or the selected date. @param {Element | null} button Null for a calendar day. */
 function selectRange(button) {
   hours = button ? parseInt(button.textContent ?? "24", 10) : 24;
-  $(".calendar").classList.toggle("active", !button);
-  if (button) day.value = "";
+  if (button) day.clear();
   for (const other of document.querySelectorAll(".ranges button"))
     other.setAttribute("aria-pressed", String(other === button));
   data = null;
@@ -192,23 +191,6 @@ function selectRange(button) {
 for (const button of document.querySelectorAll(".ranges button")) {
   button.addEventListener("click", () => selectRange(button));
 }
-/** Restore the first preset when the date field is cleared. */
-day.onchange = () => {
-  if (day.validity.valid) selectRange(day.value ? null : $(".ranges button"));
-};
-/** Open the native picker, exposing its input if showPicker is unavailable. */
-$(".calendar").onclick = () => {
-  try {
-    day.showPicker();
-  } catch {
-    // Older browsers can still open the native input directly.
-    day.classList.add("fallback");
-    day.focus();
-  }
-};
-/** Hide the fallback input after date selection. */
-day.onblur = () => day.classList.remove("fallback");
-
 refresh();
 /** Suspend polling in the background and refresh before revealing data. */
 document.addEventListener("visibilitychange", () => {
