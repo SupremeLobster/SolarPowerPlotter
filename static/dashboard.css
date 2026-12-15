@@ -363,8 +363,13 @@ footer {
     height: 236px;
   }
 }
-.calendar {
+.date-control {
   position: relative;
+}
+.calendar svg {
+  pointer-events: none;
+}
+.calendar {
   display: grid;
   place-items: center;
   width: 40px;
@@ -379,6 +384,7 @@ footer {
   border-color: var(--accent);
 }
 #day {
+  pointer-events: none;
   position: absolute;
   inset: 0;
   opacity: 0;
@@ -408,10 +414,49 @@ footer {
     font-size: 18px;
   }
 }
-.qts-session {
-  display: inline;
-  margin-left: 12px;
-  background: transparent;
-  border: none;
-  text-underline-offset: 3px;
+
+#day.fallback {
+  pointer-events: auto;
+  inset: auto 0 auto auto;
+  top: calc(100% + 6px);
+  opacity: 1;
+  width: auto;
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--ink);
+  z-index: 1;
+  padding: 6px;
+  border-radius: 8px;
+  font: inherit;
+}
+#logout {
+  width: auto;
+  gap: 8px;
+  padding: 0 14px;
+  font-weight: 550;
+  font-size: 14px;
+  margin-left: -10px;
+}
+#logout:hover {
+  background: var(--tint);
+}
+@media (max-width: 740px) {
+  #logout {
+    width: 40px;
+    padding: 0;
+    margin-left: -6px;
+  }
+  #logout span {
+    display: none;
+  }
+}
+@media (max-width: 380px) {
+  header {
+    gap: 10px;
+  }
+  #status {
+    font-size: 0;
+    gap: 0;
+    margin-right: 4px;
+  }
 }

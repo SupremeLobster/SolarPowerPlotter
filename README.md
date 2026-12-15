@@ -11,7 +11,7 @@ This branch requires a valid QNAP QTS session for every dashboard, chart, API an
 
 Solarview uses the [Koffan-qts login pattern](https://github.com/SupremeLobster/Koffan-qts/tree/qnap-qts-auth). The NAS handles passwords and MFA. Solarview posts the browser's session ID to QTS at `/cgi-bin/authLogin.cgi` for verification. A missing, invalid or unverifiable session cannot access readings. The QTS cookie must be available to both ports. Only run trusted applications on this hostname. Exposing QTS also exposes NAS administration, so limit network access to trusted devices or a VPN.
 
-To sign out, open **Manage QTS session** and sign out in QTS. Active charts recheck on each refresh and historical views check every 15 seconds. Previously downloaded files remain on the device.
+Use **Log out** in the dashboard header to end the shared QTS session. Solarview verifies revocation before confirming logout. A remembered QTS account may sign in automatically when you explicitly choose **Sign in with QTS** again. Active charts recheck on each refresh and historical views check every 15 seconds. Previously downloaded files remain on the device.
 
 ### Verify on the NAS
 

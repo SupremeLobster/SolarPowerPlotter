@@ -66,7 +66,8 @@ class QTSTests(unittest.TestCase):
             (OK, 200),
             (OK.replace(b"<username>solar</username>", b""), 503),
             (OK.replace(b">1<", b">0<"), 401),
-            (OK.replace(b"</QDocRoot>", b"<errorValue>1</errorValue></QDocRoot>"), 401),
+            (OK.replace(b"</QDocRoot>", b"<errorValue>1</errorValue></QDocRoot>"), 503),
+            (OK.replace(b">1<", b">invalid<"), 503),
             (b"not XML", 503),
             (b"<html>Login</html>", 503),
             (b"x" * (1024 * 1024 + 1), 503),
@@ -80,3 +81,35 @@ class QTSTests(unittest.TestCase):
         self.assertEqual(qts.validate("test-session", api), 503)
         post.side_effect = requests.Timeout()
         self.assertEqual(qts.validate("test-session", api), 503)
+
+    def test_logout_requires_post_and_custom_header(self):
+        self.assertEqual(self.client.get("/auth/qts/logout").status_code, 405)
+        self.assertEqual(self.client.post("/auth/qts/logout").status_code, 403)
+        self.assertEqual(self.client.post("/auth/qts/resume").status_code, 403)
+
+    def test_logout_revocation_and_resume(self):
+        self.client.set_cookie("NAS_SID", "test-session")
+        with patch("qts.validate", side_effect=[200, 401]), patch.object(requests.Session, "post") as post:
+            post.return_value.__enter__.return_value.status_code = 200
+            response = self.client.post("/auth/qts/logout", headers={"X-Solarview-Action":"logout"})
+            self.assertTrue(response.json["logged_out"])
+            self.assertTrue(post.call_args.args[0].endswith("/cgi-bin/authLogout.cgi"))
+            self.assertEqual(post.call_args.kwargs["data"]["sid"], "test-session")
+            self.assertFalse(post.call_args.kwargs["allow_redirects"])
+        self.assertIsNone(self.client.get_cookie("NAS_SID"))
+        self.assertEqual(self.client.get_cookie(qts.LOGOUT_COOKIE).value, "done")
+        with patch("qts.validate", return_value=200):
+            self.assertEqual(self.client.get("/").location, "/login")
+            self.client.post("/auth/qts/resume", headers={"X-Solarview-Action":"resume"})
+            self.assertEqual(self.client.get("/").status_code, 200)
+
+    def test_unconfirmed_logout_blocks_access(self):
+        self.client.set_cookie("NAS_SID", "test-session")
+        with patch("qts.validate", return_value=200), patch.object(requests.Session, "post") as post:
+            post.return_value.__enter__.return_value.status_code = 200
+            response = self.client.post("/auth/qts/logout", headers={"X-Solarview-Action":"logout"})
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(self.client.get_cookie(qts.LOGOUT_COOKIE).value, "retry")
+            self.assertEqual(self.client.post("/auth/qts/resume",
+                             headers={"X-Solarview-Action":"resume"}).status_code, 403)
+            self.assertEqual(self.client.get("/api/history").status_code, 401)

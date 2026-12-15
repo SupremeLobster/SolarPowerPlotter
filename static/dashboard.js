@@ -64,7 +64,38 @@ function render() {
   draw();
 }
 
+let signingOut = false;
+$("#logout").onclick = async function startLogout() {
+  signingOut = true;
+  clearTimeout(timer);
+  controller?.abort();
+  controller = null;
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  status.textContent = "Logging out…";
+  document.body.replaceChildren(status);
+  try {
+    const response = await fetch("/auth/qts/logout", {
+      method: "POST",
+      headers: { "X-Solarview-Action": "logout" },
+      redirect: "error",
+      signal: AbortSignal.timeout(20000),
+    });
+    if (response.ok || response.status === 503) {
+      location.replace("/login");
+      return;
+    }
+  } catch {}
+  status.textContent = "Could not confirm logout. Reconnect and retry.";
+  const retry = document.createElement("button");
+  retry.textContent = "Retry logout";
+  retry.id = "logout";
+  retry.onclick = startLogout;
+  document.body.append(retry);
+};
+
 async function refresh() {
+  if (signingOut) return;
   clearTimeout(timer);
   controller?.abort();
   const current = (controller = new AbortController());
@@ -96,6 +127,7 @@ async function refresh() {
 }
 
 function lockDashboard() {
+  if (signingOut) return;
   clearTimeout(timer);
   controller?.abort();
   controller = null;
@@ -117,7 +149,8 @@ async function checkSession() {
   } catch {
     lockDashboard();
   }
-  if (current === controller && !document.hidden) timer = setTimeout(checkSession, 15000);
+  if (current === controller && !document.hidden)
+    timer = setTimeout(checkSession, 15000);
 }
 
 function selectRange(button) {
@@ -139,7 +172,16 @@ for (const button of document.querySelectorAll(".ranges button")) {
 day.onchange = () => {
   if (day.validity.valid) selectRange(day.value ? null : $(".ranges button"));
 };
-day.onclick = () => day.showPicker?.();
+$(".calendar").onclick = () => {
+  try {
+    day.showPicker();
+  } catch {
+    // Older browsers can still open the native input directly.
+    day.classList.add("fallback");
+    day.focus();
+  }
+};
+day.onblur = () => day.classList.remove("fallback");
 
 function draw() {
   const w = canvas.clientWidth,
@@ -265,6 +307,7 @@ new ResizeObserver(draw).observe(chart);
 refresh();
 document.addEventListener("visibilitychange", () => {
   clearTimeout(timer);
+  if (signingOut) return;
   if (document.hidden) document.body.hidden = true;
   else refresh();
 });

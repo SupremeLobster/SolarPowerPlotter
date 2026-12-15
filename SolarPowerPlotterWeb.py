@@ -280,7 +280,7 @@ def plot_png():
 
 @app.route("/")
 def index():
-    return render_template("index.html", qts_origin=app.config["QTS_ORIGIN"])
+    return render_template("index.html")
 
 
 @app.get("/sw.js")

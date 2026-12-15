@@ -34,6 +34,19 @@
           <path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z" />
         </svg>
       </button>
+      <button
+        id="logout"
+        type="button"
+        aria-label="Log out"
+        title="Log out of QTS"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M9 12h12m-5-5 5 5-5 5"
+          />
+        </svg>
+        <span>Log out</span>
+      </button>
     </header>
     <main>
       <section class="hero">
@@ -51,13 +64,25 @@
             <button aria-pressed="true">1h</button><button>6h</button
             ><button>12h</button><button>24h</button>
           </div>
-          <label class="calendar" title="Browse a day">
-            <svg viewBox="0 0 24 24">
-              <rect x="3" y="5" width="18" height="16" rx="3" />
-              <path d="M7 3v4m10-4v4M3 10h18" />
-            </svg>
-            <input id="day" type="date" aria-label="Browse a day" />
-          </label>
+          <div class="date-control">
+            <button
+              type="button"
+              class="calendar"
+              aria-label="Browse a day"
+              title="Browse a day"
+            >
+              <svg viewBox="0 0 24 24">
+                <rect x="3" y="5" width="18" height="16" rx="3" />
+                <path d="M7 3v4m10-4v4M3 10h18" />
+              </svg>
+            </button>
+            <input
+              id="day"
+              type="date"
+              aria-label="Select date"
+              tabindex="-1"
+            />
+          </div>
           <a
             id="download"
             href="/api/history?hours=1&format=csv"
@@ -106,9 +131,10 @@
     </main>
     <footer>
       Times shown in Europe/Madrid
-      <a class="qts-session" href="{{ qts_origin }}/" target="_blank" rel="noopener noreferrer">Manage QTS session ↗</a>
       <button id="install" hidden>Install Solarview</button>
-      <p id="ios-install" hidden>To install Solarview, tap Share → Add to Home Screen in Safari.</p>
+      <p id="ios-install" hidden>
+        To install Solarview, tap Share → Add to Home Screen in Safari.
+      </p>
     </footer>
   </body>
 </html>

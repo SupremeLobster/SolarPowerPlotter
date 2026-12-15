@@ -1,48 +1,80 @@
 const frame = document.querySelector("iframe");
 const message = document.querySelector('[role="status"]');
-const qts = new URL(document.querySelector("a").href);
-const initial = message.textContent;
+const help = document.querySelector("main");
+const action = document.querySelector("button");
 
-if (
-  location.hostname !== qts.hostname ||
-  location.protocol !== qts.protocol ||
-  location.origin === qts.origin
-) {
-  message.textContent =
-    "Open Solarview on HTTPS using the same hostname as QTS on a different port.";
-} else {
-  frame.src = qts.href;
-  frame.hidden = false;
-  let timer;
-  let checking = false;
-  const deadline = Date.now() + 15 * 60 * 1000;
-  async function check() {
-    if (checking || document.hidden) return;
-    clearTimeout(timer);
-    if (Date.now() > deadline) {
-      message.textContent = "Login timed out. Reload to try again.";
-      return;
-    }
-    checking = true;
+function problem(text) {
+  message.textContent = text;
+  help.hidden = false;
+}
+
+if (action) {
+  action.onclick = async () => {
+    action.disabled = true;
+    const name = action.dataset.action;
     try {
-      const result = await fetch("/auth/qts/status", {
-        cache: "no-store",
+      const result = await fetch("/auth/qts/" + name, {
+        method: "POST",
+        headers: { "X-Solarview-Action": name },
         redirect: "error",
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(20000),
       });
-      if (result.ok && (await result.json()).authenticated === true) {
-        location.replace("/");
+      if (!result.ok) throw Error();
+      location.replace("/login");
+    } catch {
+      problem("Unable to reach QTS. Please retry.");
+      action.disabled = false;
+    }
+  };
+} else {
+  const qts = new URL(document.querySelector("a").href);
+  if (
+    location.hostname !== qts.hostname ||
+    location.protocol !== qts.protocol ||
+    location.origin === qts.origin
+  ) {
+    problem(
+      "Open Solarview on HTTPS using the same hostname as QTS on a different port.",
+    );
+  } else {
+    let timer;
+    let checking = false;
+    let failed = false;
+    frame.onerror = () => {
+      failed = true;
+      problem("The QTS sign-in page could not load.");
+    };
+    frame.src = qts.href;
+    frame.hidden = false;
+    const deadline = Date.now() + 15 * 60 * 1000;
+    async function check() {
+      if (checking || document.hidden) return;
+      clearTimeout(timer);
+      if (Date.now() > deadline) {
+        problem("Login timed out. Reload to try again.");
         return;
       }
-      message.textContent =
-        result.status === 401 ? initial : "QTS unavailable. Retrying…";
-    } catch {
-      message.textContent = "Could not check the QTS session. Retrying…";
+      checking = true;
+      try {
+        const result = await fetch("/auth/qts/status", {
+          cache: "no-store",
+          redirect: "error",
+          signal: AbortSignal.timeout(8000),
+        });
+        if (result.ok && (await result.json()).authenticated === true) {
+          location.replace("/");
+          return;
+        }
+        if (result.status !== 401) problem("QTS unavailable. Retrying…");
+        else if (!failed) help.hidden = true;
+      } catch {
+        problem("Could not check the QTS session. Retrying…");
+      }
+      checking = false;
+      timer = setTimeout(check, 3000);
     }
-    checking = false;
-    timer = setTimeout(check, 3000);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    check();
   }
-  window.addEventListener("focus", check);
-  document.addEventListener("visibilitychange", check);
-  check();
 }

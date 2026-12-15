@@ -9,17 +9,19 @@
     <script defer src="/static/login.js"></script>
   </head>
   <body>
-    <header>
-      <strong><img src="/static/icon-192.png" alt="" />Solarview</strong>
-      <span role="status">Sign in to QTS to view solar generation.</span>
-      <a href="{{ login_url }}" target="_blank" rel="noopener noreferrer"
-        >Open QTS in another tab ↗</a
-      >
-    </header>
+    {% if logout %}
+    <main>
+      <img src="/static/icon-192.png" alt="" />
+      <p role="status">{{ 'Logged out of Solarview' if logout == 'done' else 'Unable to confirm QTS logout.' }}</p>
+      <button data-action="{{ 'resume' if logout == 'done' else 'logout' }}">{{ 'Sign in with QTS' if logout == 'done' else 'Retry logout' }}</button>
+    </main>
+    {% else %}
     <iframe title="QTS sign in" referrerpolicy="no-referrer" hidden></iframe>
-    <noscript
-      >Sign in using the QTS link, then
-      <a href="/">return to Solarview</a>.</noscript
-    >
+    <main hidden>
+      <p role="status"></p>
+      <a href="{{ login_url }}" target="_blank" rel="noopener noreferrer">Open QTS in another tab ↗</a>
+    </main>
+    <noscript><a href="{{ login_url }}">Open QTS to sign in</a></noscript>
+    {% endif %}
   </body>
 </html>
