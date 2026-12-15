@@ -1,38 +1,53 @@
 import { createChart } from "./chart.js";
 import "./install.js";
 
-const $ = (selector) => document.querySelector(selector);
-const day = $("#day");
+/** @typedef {import("./chart.js").ChartData} ChartData */
+
+/** Look up a required dashboard element. @param {string} selector */
+const $ = (selector) =>
+  /** @type {HTMLElement} */ (document.querySelector(selector));
+const day = /** @type {HTMLInputElement} */ ($("#day"));
+/** Format a reading or sample count. @param {number} value */
 const format = (value) => value.toLocaleString("en-US");
+/** Use the inverter timezone for labels. @param {Intl.DateTimeFormatOptions} options */
 const madrid = (options) =>
   new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Madrid", ...options });
 const tick = madrid({ hour: "2-digit", minute: "2-digit" });
 const clock = madrid({ timeStyle: "medium" });
 const date = madrid({ dateStyle: "medium" });
 const chart = createChart($("#chart"), { format, clock, tick });
-let hours = 1,
-  data,
-  timer,
-  controller;
+let hours = 1;
+/** @type {ChartData | null} */
+let data = null;
+/** @type {number | undefined} */
+let timer;
+/** @type {AbortController | null} */
+let controller = null;
 
+/** Update the page, browser chrome and chart together. @param {boolean} dark */
 function applyTheme(dark) {
   document.documentElement.classList.toggle("dark", dark);
-  $('meta[name="theme-color"]').content = dark ? "#101821" : "#f6f7f8";
-  $("#theme").setAttribute("aria-pressed", dark);
+  $('meta[name="theme-color"]').setAttribute(
+    "content",
+    dark ? "#101821" : "#f6f7f8",
+  );
+  $("#theme").setAttribute("aria-pressed", String(dark));
   chart.draw();
 }
 applyTheme(localStorage.theme === "dark");
+/** Remember the selected theme across visits. */
 $("#theme").onclick = () => {
   const dark = !document.documentElement.classList.contains("dark");
   localStorage.theme = dark ? "dark" : "light";
   applyTheme(dark);
 };
 
-function render() {
+/** Update the summary and chart from one history response. @param {ChartData} data */
+function render(data) {
   const { points, live, end, average, count } = data;
   day.min = data.earliest;
   day.max = data.today;
-  const stamp = count ? points.at(-1)[0] * 1000 : 0;
+  const stamp = count ? points[points.length - 1][0] * 1000 : 0;
   $("#status").textContent = day.value
     ? "History"
     : live
@@ -51,11 +66,12 @@ function render() {
     : day.value
       ? day.value
       : "Waiting for the inverter";
-  $("#power").textContent = count ? format(points.at(-1)[1]) : "—";
+  $("#power").textContent = count ? format(points[points.length - 1][1]) : "—";
   $("#peak").textContent = count
     ? format(Math.max(...points.map((p) => p[1]))) + " W"
     : "—";
-  $("#average").textContent = count ? format(average) + " W" : "—";
+  $("#average").textContent =
+    average !== undefined ? format(average) + " W" : "—";
   $("#count").textContent = count ? format(count) : "—";
   $("#empty").hidden = !!count;
   $("#empty").textContent = day.value
@@ -65,6 +81,7 @@ function render() {
 }
 
 let signingOut = false;
+/** Cancel pending reads and hide private data before requesting QTS logout. */
 $("#logout").onclick = async function startLogout() {
   signingOut = true;
   clearTimeout(timer);
@@ -94,6 +111,7 @@ $("#logout").onclick = async function startLogout() {
   document.body.append(retry);
 };
 
+/** Fetch the active range and discard responses superseded by newer requests. */
 async function refresh() {
   if (signingOut) return;
   clearTimeout(timer);
@@ -102,16 +120,20 @@ async function refresh() {
   const timeout = setTimeout(() => current.abort(), 10000);
   try {
     const query = day.value ? "date=" + day.value : "hours=" + hours;
-    $("#download").href = "/api/history?" + query + "&format=csv";
+    $("#download").setAttribute(
+      "href",
+      "/api/history?" + query + "&format=csv",
+    );
     const response = await fetch("/api/history?" + query, {
       signal: current.signal,
       cache: "no-store",
     });
-    if (!response.ok) throw Error(response.status);
+    if (!response.ok) throw Error(String(response.status));
+    /** @type {ChartData} */
     const history = await response.json();
     if (current !== controller) return;
     data = history;
-    render();
+    render(history);
     document.body.hidden = document.hidden;
   } catch {
     if (current !== controller) return;
@@ -126,6 +148,7 @@ async function refresh() {
   }
 }
 
+/** Clear private content and return to login when access cannot be verified. */
 function lockDashboard() {
   if (signingOut) return;
   clearTimeout(timer);
@@ -135,7 +158,7 @@ function lockDashboard() {
   location.replace("/login");
 }
 
-// Past dates do not need fresh readings, but still need a live QTS session.
+/** Revalidate QTS access without refetching completed days. */
 async function checkSession() {
   const current = controller;
   try {
@@ -153,12 +176,13 @@ async function checkSession() {
     timer = setTimeout(checkSession, 15000);
 }
 
+/** Load a preset range or the selected date. @param {Element | null} button Null for a calendar day. */
 function selectRange(button) {
-  hours = button ? parseInt(button.textContent) : 24;
+  hours = button ? parseInt(button.textContent ?? "24", 10) : 24;
   $(".calendar").classList.toggle("active", !button);
   if (button) day.value = "";
   for (const other of document.querySelectorAll(".ranges button"))
-    other.setAttribute("aria-pressed", other === button);
+    other.setAttribute("aria-pressed", String(other === button));
   data = null;
   chart.update(data, hours);
   $("#empty").hidden = false;
@@ -166,11 +190,13 @@ function selectRange(button) {
   refresh();
 }
 for (const button of document.querySelectorAll(".ranges button")) {
-  button.onclick = () => selectRange(button);
+  button.addEventListener("click", () => selectRange(button));
 }
+/** Restore the first preset when the date field is cleared. */
 day.onchange = () => {
   if (day.validity.valid) selectRange(day.value ? null : $(".ranges button"));
 };
+/** Open the native picker, exposing its input if showPicker is unavailable. */
 $(".calendar").onclick = () => {
   try {
     day.showPicker();
@@ -180,9 +206,11 @@ $(".calendar").onclick = () => {
     day.focus();
   }
 };
+/** Hide the fallback input after date selection. */
 day.onblur = () => day.classList.remove("fallback");
 
 refresh();
+/** Suspend polling in the background and refresh before revealing data. */
 document.addEventListener("visibilitychange", () => {
   clearTimeout(timer);
   if (signingOut) return;
@@ -190,9 +218,11 @@ document.addEventListener("visibilitychange", () => {
   else refresh();
 });
 
+/** Hide readings before the browser caches the page. */
 window.addEventListener("pagehide", () => {
   document.body.hidden = true;
 });
+/** Revalidate a restored page before displaying its readings. */
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) refresh();
 });

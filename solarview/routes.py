@@ -13,20 +13,25 @@ router = APIRouter()
 
 
 def day_window(day: str) -> tuple[int, int]:
+    """Validate a retained ISO date and return local midnight bounds, including DST changes."""
     try:
         date = dt.date.fromisoformat(day)
     except ValueError:
         raise HTTPException(400) from None
     if not dt.date.fromtimestamp(time.time() - YEAR) <= date <= dt.date.today():
         raise HTTPException(400)
-    # Local midnight boundaries account for 23- and 25-hour days.
     start = dt.datetime.combine(date, dt.time())
     end = start + dt.timedelta(days=1)
     return int(start.timestamp()), int(end.timestamp())
 
 
 @router.get("/api/history")
-def history(request: Request):
+def history(request: Request) -> Response:
+    """Return chart JSON or stream all samples as CSV for the selected time window.
+
+    An ISO date selects a Madrid calendar day. Otherwise hours selects a
+    rolling 1, 6, 12 or 24 hour window ending at the latest sample.
+    """
     reports: Reports = request.app.state.reports
     try:
         hours = int(request.query_params.get("hours", "1"))
@@ -49,18 +54,23 @@ def history(request: Request):
         return Response(reports.recent_chart(hours), media_type="application/json")
 
     filename = f"solar-{day or str(hours) + 'h'}.csv"
-    return StreamingResponse(csv_rows(rows), media_type="text/csv", headers={
-        "Content-Disposition": f"attachment; filename={filename}"})
+    return StreamingResponse(
+        csv_rows(rows),
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
 
 
 @router.get("/currentPower", response_class=PlainTextResponse)
-def current_power(request: Request):
+def current_power(request: Request) -> str:
+    """Return the latest watt reading as plain text, or the literal None if empty."""
     _, row = request.app.state.reports.store.snapshot()
     return str(row[1] if row else None)
 
 
 @router.get("/maxPowerLast12h", response_class=PlainTextResponse)
-def max_power_last_12h(request: Request):
+def max_power_last_12h(request: Request) -> str:
+    """Return the 12-hour peak and its Madrid timestamp in the legacy text format."""
     rows = request.app.state.reports.store.recent(12)
     if not rows:
         return "None W at None"
@@ -69,5 +79,6 @@ def max_power_last_12h(request: Request):
 
 
 @router.get("/plot.png")
-def plot_png(request: Request):
+def plot_png(request: Request) -> Response:
+    """Return the cached PNG for clients using the original plot endpoint."""
     return Response(request.app.state.reports.plot(), media_type="image/png")

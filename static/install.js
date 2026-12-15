@@ -5,24 +5,35 @@ if (window.isSecureContext && "serviceWorker" in navigator) {
   });
 
   const standalone =
-    matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+    matchMedia("(display-mode: standalone)").matches ||
+    /** @type {Navigator & {standalone?: boolean}} */ (navigator).standalone;
   if (!standalone) {
-    const install = document.querySelector("#install");
+    const install = /** @type {HTMLButtonElement} */ (
+      document.querySelector("#install")
+    );
+    const instructions = /** @type {HTMLElement} */ (
+      document.querySelector("#ios-install")
+    );
     const ios =
       /iPhone|iPad|iPod/.test(navigator.userAgent) ||
       (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-    document.querySelector("#ios-install").hidden = !ios;
+    instructions.hidden = !ios;
 
+    /** Save the browser prompt for an explicit click on Install. */
     window.addEventListener("beforeinstallprompt", (event) => {
       event.preventDefault();
-      document.querySelector("#ios-install").hidden = true;
+      instructions.hidden = true;
       install.hidden = false;
+      /** Consume the one-use install prompt. */
       install.onclick = () => {
         install.hidden = true;
         install.onclick = null;
-        event.prompt();
+        /** @type {Event & {prompt: () => Promise<unknown>}} */ (
+          event
+        ).prompt();
       };
     });
+    /** Remove the offer after installation from any browser control. */
     window.addEventListener("appinstalled", () => {
       install.hidden = true;
       install.onclick = null;

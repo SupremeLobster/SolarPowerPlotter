@@ -2,17 +2,19 @@
 """Configure FastAPI, start the collector and serve Solarview."""
 
 import asyncio
-from contextlib import asynccontextmanager
 import os
-from pathlib import Path
 import ssl
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
 
+import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-import uvicorn
+from starlette.middleware.base import RequestResponseEndpoint
 
 from solarview import devices, inverter, qts, routes
 from solarview.reports import Reports
@@ -26,7 +28,12 @@ DATA_FILE = Path(os.environ.get("DATA_FILE", "data.sqlite3")).with_suffix(".sqli
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Start one collector and bind the shared clients and reports to the app.
+
+    On shutdown, signal the collector and wait for its last write before
+    closing SQLite and both HTTP clients.
+    """
     user = os.getenv("INVERTER_USER")
     password = inverter.inverter_password()
     if not user or not password:
@@ -64,7 +71,8 @@ app.include_router(routes.router)
 
 
 @app.middleware("http")
-async def protect_dashboard(request: Request, call_next):
+async def protect_dashboard(request: Request, call_next: RequestResponseEndpoint) -> Response:
+    """Check QTS access before dispatch and apply security headers to every response."""
     response = await qts.authorize(request)
     if response is None:
         response = await call_next(request)
@@ -83,16 +91,26 @@ async def protect_dashboard(request: Request, call_next):
 
 
 @app.get("/")
-def index(request: Request):
+def index(request: Request) -> Response:
+    """Render the authenticated dashboard shell without embedding readings."""
     return templates.TemplateResponse(request, "index.html")
 
 
 @app.get("/sw.js")
-async def service_worker():
+async def service_worker() -> FileResponse:
+    """Serve the worker at the origin root so it can retire old dashboard caches."""
     return FileResponse(BASE / "static" / "sw.js", media_type="text/javascript")
 
 
 if __name__ == "__main__":
     # A single process owns the collector and the SQLite connection.
-    uvicorn.run(app, host="0.0.0.0", port=5000, workers=1, access_log=False,
-                server_header=False, limit_concurrency=64, ws="none")
+    uvicorn.run(
+        app,
+        host="0.0.0.0",
+        port=5000,
+        workers=1,
+        access_log=False,
+        server_header=False,
+        limit_concurrency=64,
+        ws="none",
+    )

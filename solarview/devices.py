@@ -1,30 +1,62 @@
 """Small bounded HTTP clients for the inverter and QTS."""
+
 import asyncio
+from collections.abc import Mapping
 from http.cookiejar import CookieJar, DefaultCookiePolicy
+from ssl import SSLContext
+from typing import Literal, TypedDict, Unpack
 
 import httpx
 
 
-def client(**kwargs):
-    # Reuse TCP connections, never device cookies. QTS requests can belong to
-    # different signed-in browsers even when they share a connection pool.
+class ClientOptions(TypedDict, total=False):
+    """Connection options used by the inverter, QTS and their test transports."""
+
+    base_url: str
+    verify: SSLContext | bool
+    auth: tuple[str, str]
+    transport: httpx.AsyncBaseTransport
+
+
+def client(**kwargs: Unpack[ClientOptions]) -> httpx.AsyncClient:
+    """Create a connection pool that never shares device cookies across users."""
     return httpx.AsyncClient(
         cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=[])),
         trust_env=False,
         follow_redirects=False,
         headers={"Accept-Encoding": "identity"},
-        limits=httpx.Limits(max_connections=12, max_keepalive_connections=4,
-                            keepalive_expiry=20),
+        limits=httpx.Limits(max_connections=12, max_keepalive_connections=4, keepalive_expiry=20),
         timeout=5,
         **kwargs,
     )
 
 
-async def read(client, method, url, *, limit, **kwargs):
-    # A total deadline also bounds responses that trickle in continuously.
+class RequestOptions(TypedDict, total=False):
+    """Form fields and headers for a single device request."""
+
+    data: dict[str, str]
+    headers: Mapping[str, str]
+
+
+async def read(
+    client: httpx.AsyncClient,
+    method: Literal["GET", "POST"],
+    url: str,
+    *,
+    limit: int,
+    **kwargs: Unpack[RequestOptions],
+) -> bytes:
+    """Read at most limit bytes within a five-second total deadline.
+
+    Raise ValueError for a non-200, compressed or oversized response.
+    Transport errors and timeouts propagate to the device-specific caller.
+    """
     async with asyncio.timeout(5):
         async with client.stream(method, url, **kwargs) as response:
-            if response.status_code != 200 or response.headers.get("content-encoding", "identity") != "identity":
+            if (
+                response.status_code != 200
+                or response.headers.get("content-encoding", "identity") != "identity"
+            ):
                 raise ValueError("Unexpected device response")
             body = bytearray()
             async for chunk in response.aiter_bytes():

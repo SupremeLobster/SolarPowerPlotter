@@ -1,10 +1,40 @@
-// Own the canvas and its pointer, keyboard and resize events.
-export function createChart(chart, { format, clock, tick }) {
-  const canvas = chart.querySelector("canvas");
-  const ctx = canvas.getContext("2d");
-  const tooltip = chart.querySelector("output");
-  let data, hours, selected;
+/**
+ * A sampled [Unix seconds, watts] pair from the history endpoint.
+ * @typedef {[number, number]} Reading
+ */
 
+/**
+ * @typedef {object} ChartData
+ * @property {number} start Lower bound in Unix seconds.
+ * @property {number} end Upper bound in Unix seconds.
+ * @property {Reading[]} points Chronological samples preserving peaks and troughs.
+ * @property {boolean} live Whether the latest reading is current.
+ * @property {string} today Latest selectable local date (YYYY-MM-DD).
+ * @property {string} earliest Earliest selectable local date (YYYY-MM-DD).
+ * @property {number} [average] Mean watts across all readings in a nonempty range.
+ * @property {number} [count] Number of readings before sampling, omitted for empty ranges.
+ */
+
+/**
+ * Bind a responsive power chart to its canvas, tooltip and input handlers.
+ * @param {HTMLElement} chart
+ * @param {{format: (watts: number) => string, clock: Intl.DateTimeFormat, tick: Intl.DateTimeFormat}} options
+ */
+export function createChart(chart, { format, clock, tick }) {
+  const canvas = /** @type {HTMLCanvasElement} */ (
+    chart.querySelector("canvas")
+  );
+  const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext("2d"));
+  const tooltip = /** @type {HTMLOutputElement} */ (
+    chart.querySelector("output")
+  );
+  /** @type {ChartData | null} */
+  let data = null;
+  let hours = 1;
+  /** @type {number | null} Index being inspected, or null to follow the latest reading. */
+  let selected = null;
+
+  /** Redraw at device resolution, leaving gaps where readings are missing. */
   function draw() {
     const w = canvas.clientWidth,
       h = canvas.clientHeight;
@@ -16,6 +46,7 @@ export function createChart(chart, { format, clock, tick }) {
     if (!data?.points.length) return;
     const { start, end, points } = data;
     const style = getComputedStyle(canvas);
+    /** @param {string} key Theme variable without its CSS prefix. */
     const color = (key) => style.getPropertyValue("--" + key).trim();
     const left = 60,
       right = w - 19,
@@ -24,7 +55,9 @@ export function createChart(chart, { format, clock, tick }) {
     const peak = Math.max(4, ...points.map((p) => p[1]));
     const unit = 10 ** Math.floor(Math.log10(peak / 4));
     const step = Math.ceil(peak / 4 / unit) * unit;
+    /** @param {number} t Unix seconds to map to a horizontal pixel. */
     const x = (t) => left + ((t - start) / (end - start)) * (right - left);
+    /** @param {number} v Watts to map to a vertical pixel. */
     const y = (v) => bottom - (v / (4 * step)) * (bottom - top);
     ctx.font = "12px system-ui";
     ctx.textBaseline = "middle";
@@ -93,27 +126,30 @@ export function createChart(chart, { format, clock, tick }) {
     ctx.stroke();
   }
 
+  /** Select the nearest reading in time. @param {PointerEvent} event */
   function inspect(event) {
     if (!data?.points.length) return;
     const bounds = canvas.getBoundingClientRect();
     const fraction = (event.clientX - bounds.left - 60) / (bounds.width - 79);
     const time = data.start + fraction * (data.end - data.start);
-    selected = data.points.reduce(
+    const { points } = data;
+    selected = points.reduce(
       (best, p, i) =>
-        Math.abs(p[0] - time) < Math.abs(data.points[best][0] - time)
-          ? i
-          : best,
+        Math.abs(p[0] - time) < Math.abs(points[best][0] - time) ? i : best,
       0,
     );
     draw();
   }
   chart.onpointermove = chart.onpointerdown = inspect;
-  chart.onblur = chart.onpointerleave = (event) => {
-    if (event.pointerType !== "touch") {
+  /** Keep a touch selection visible after the finger lifts. @param {FocusEvent | PointerEvent} event */
+  function clearSelection(event) {
+    if (!("pointerType" in event) || event.pointerType !== "touch") {
       selected = null;
       draw();
     }
-  };
+  }
+  chart.onblur = chart.onpointerleave = clearSelection;
+  /** Step through readings with the arrow keys or resume live tracking with Escape. */
   chart.onkeydown = (event) => {
     if (!data?.points.length) return;
     const last = data.points.length - 1;
@@ -130,6 +166,11 @@ export function createChart(chart, { format, clock, tick }) {
 
   return {
     draw,
+    /**
+     * Replace the series or clear it while loading another range.
+     * @param {ChartData | null} history
+     * @param {number} range Duration in hours.
+     */
     update(history, range) {
       data = history;
       hours = range;

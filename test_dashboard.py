@@ -1,15 +1,17 @@
+"""Dashboard, storage and collector regression tests."""
+
 import asyncio
 import base64
 import datetime as dt
 import io
 import json
 import os
-from pathlib import Path
-from contextlib import closing
 import pickle
 import tempfile
 import time
 import unittest
+from contextlib import closing
+from pathlib import Path
 from unittest.mock import patch
 
 import httpx
@@ -20,23 +22,30 @@ from solarview import devices, inverter, reports, storage
 
 
 class DashboardTests(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
+    """Exercise dashboard requests against an isolated SQLite store."""
+
+    def setUp(self) -> None:
+        """Create a temporary database and bypass QTS validation for dashboard tests."""
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "data.sqlite3"
         self.now = int(time.time())
         self.store = storage.Readings(self.path)
         self.addCleanup(lambda: self.store.close())
-        self.enterContext(patch.object(solar.app.state, "reports", reports.Reports(self.store), create=True))
+        self.enterContext(
+            patch.object(solar.app.state, "reports", reports.Reports(self.store), create=True)
+        )
         self.enterContext(patch.object(solar.app.state, "qts", None, create=True))
-        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=solar.app),
-                                       base_url="https://solar.example.org")
+        self.client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=solar.app), base_url="https://solar.example.org"
+        )
         self.addAsyncCleanup(self.client.aclose)
         validation = patch("solarview.qts.validate", return_value=200)
         validation.start()
         self.addCleanup(validation.stop)
 
-    async def test_retention_and_reload(self):
+    async def test_retention_and_reload(self) -> None:
+        """Check the one-year cutoff across restarts and missed samples."""
         self.store.record(self.now - storage.YEAR, 999)
         self.store.record(self.now - storage.YEAR + 10, 123)
         self.store.record(self.now, None)
@@ -48,7 +57,8 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.store.record(self.now + 10, None)
         self.assertEqual(self.store.recent(24), [])
 
-    async def test_legacy_import(self):
+    async def test_legacy_import(self) -> None:
+        """Verify that a legacy file imports once and preserves zero-watt readings."""
         dates = [dt.datetime.fromtimestamp(self.now - age) for age in (storage.YEAR + 10, 30)]
         path = self.path.with_name("legacy.sqlite3")
         path.with_suffix(".pkl").write_bytes(pickle.dumps((dates, [99, 0], 0, 99, dates[0])))
@@ -57,15 +67,20 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(db.execute("SELECT watts FROM readings").fetchall(), [(0,)])
             db.close()
 
-    async def test_chart(self):
+    async def test_chart(self) -> None:
+        """Check sampling, cache reuse, fresh readings and full-resolution CSV output."""
         self.assertEqual((await self.client.get("/api/history")).json()["points"], [])
         self.assertEqual((await self.client.get("/api/history?hours=2")).status_code, 400)
         count = storage.DAY // inverter.POLL_SECONDS
         # Seed a full day in one transaction before the first chart request.
         with closing(storage.open_database(self.path)) as db, db:
-            db.executemany("INSERT INTO readings VALUES (?, ?)",
-                           ((self.now - i * inverter.POLL_SECONDS, 1234 if i == 15000 else 100)
-                            for i in range(count)))
+            db.executemany(
+                "INSERT INTO readings VALUES (?, ?)",
+                (
+                    (self.now - i * inverter.POLL_SECONDS, 1234 if i == 15000 else 100)
+                    for i in range(count)
+                ),
+            )
         url = "/api/history?hours=24"
         result = (await self.client.get(url)).json()
         self.assertLessEqual(len(result["points"]), 1202)
@@ -75,9 +90,12 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.client.get(url)).json(), result)
         self.store.record(self.now + 5, 333)
         self.assertEqual((await self.client.get(url)).json()["points"][-1][1], 333)
-        self.assertEqual(len((await self.client.get(url + "&format=csv")).content.splitlines()), count + 1)
+        self.assertEqual(
+            len((await self.client.get(url + "&format=csv")).content.splitlines()), count + 1
+        )
 
-    async def test_reports_refresh_on_replacement_and_expiry(self):
+    async def test_reports_refresh_on_replacement_and_expiry(self) -> None:
+        """Verify chart and PNG invalidation even when the last timestamp is unchanged."""
         charts = reports.Reports(self.store)
         with patch.object(reports, "render_png", side_effect=[b"first", b"second", b"empty"]):
             self.store.record(self.now, 123)
@@ -93,7 +111,8 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(charts.plot(), b"empty")
             self.assertEqual(json.loads(charts.recent_chart(1))["points"], [])
 
-    async def test_calendar(self):
+    async def test_calendar(self) -> None:
+        """Keep historical calendar days separate from the rolling time window."""
         then = self.now - 200 * storage.DAY
         self.store.record(then, 567)
         self.store.record(self.now, 0)
@@ -102,24 +121,31 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get("/api/history?date=2001-01-01")).status_code, 400)
         self.assertEqual((await self.client.get("/api/history")).json()["points"], [[self.now, 0]])
 
-    async def test_offline_transition(self):
+    async def test_offline_transition(self) -> None:
+        """Ensure a cached reading loses its live status after an outage."""
         self.store.record(self.now, 0)
         self.assertTrue((await self.client.get("/api/history")).json()["live"])
         with patch("time.time", return_value=self.now + 20):
             self.assertFalse((await self.client.get("/api/history")).json()["live"])
 
-    async def test_separate_inverter_authentication(self):
-        def respond(request):
-            self.assertEqual(base64.b64decode(request.headers["Authorization"].split()[1]),
-                             b"collector:test-only")
+    async def test_separate_inverter_authentication(self) -> None:
+        """Verify the collector uses the secret file and never returns its contents to visitors."""
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            """Check the outgoing Basic credentials and supply a sample inverter status page."""
+            self.assertEqual(
+                base64.b64decode(request.headers["Authorization"].split()[1]),
+                b"collector:test-only",
+            )
             return httpx.Response(200, content=b'var webdata_now_p = "123";')
 
         secret = self.path.with_name("password")
         secret.write_text("test-only")
         with patch.dict(os.environ, INVERTER_PASSWORD_FILE=str(secret)):
             password = inverter.inverter_password()
-        async with devices.client(auth=("collector", password),
-                                  transport=httpx.MockTransport(respond)) as client:
+        async with devices.client(
+            auth=("collector", password), transport=httpx.MockTransport(respond)
+        ) as client:
             self.assertEqual(await inverter.fetch_data(client), 123)
             self.assertFalse(client.follow_redirects)
         for route in ("/", "/api/history", "/currentPower", "/maxPowerLast12h", "/plot.png"):
@@ -130,13 +156,15 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(page.content.startswith(b"\x89PNG"))
             self.assertEqual((await self.client.post(route)).status_code, 405)
 
-    async def test_legacy_rejects_unexpected_types(self):
+    async def test_legacy_rejects_unexpected_types(self) -> None:
+        """Reject a legacy pickle containing an unapproved class."""
         path = self.path.with_suffix(".pkl")
         path.write_bytes(pickle.dumps(Path("unexpected")))
         with self.assertRaises(pickle.UnpicklingError):
             list(storage.legacy_rows(path, self.now))
 
-    async def test_installable_dashboard(self):
+    async def test_installable_dashboard(self) -> None:
+        """Check the manifest, rounded icons, maskable icon and service worker type."""
         manifest_url = "/static/manifest.webmanifest"
         self.assertIn(manifest_url, (await self.client.get("/")).text)
         manifest = (await self.client.get(manifest_url)).json()
@@ -149,20 +177,31 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.headers["content-type"], "image/png")
             with Image.open(io.BytesIO(response.content)) as image:
                 self.assertEqual(image.width, int(icon["sizes"].split("x")[0]))
-                alpha = image.convert("RGBA").getpixel((0, 0))[3]
+                alpha = image.convert("RGBA").getchannel("A").getpixel((0, 0))
                 self.assertEqual(alpha, 255 if icon.get("purpose") == "maskable" else 0)
         response = await self.client.get("/sw.js")
         self.assertEqual(response.status_code, 200)
         self.assertIn("javascript", response.headers["content-type"])
 
-    async def test_lifespan(self):
+    async def test_lifespan(self) -> None:
+        """Confirm shutdown closes the NAS client and finishes the pending database write."""
         collected = asyncio.Event()
-        async def sample(inverter):
+
+        async def sample(inverter: httpx.AsyncClient) -> int:
+            """Signal that polling started and supply a known reading in watts."""
             collected.set()
             return 888
-        with patch.dict(os.environ, QNAP_URL="https://solar.example.org:9443",
-                        INVERTER_USER="collector", INVERTER_PASSWORD="test-only"), \
-                patch.object(solar, "DATA_FILE", self.path), patch.object(inverter, "fetch_data", sample):
+
+        with (
+            patch.dict(
+                os.environ,
+                QNAP_URL="https://solar.example.org:9443",
+                INVERTER_USER="collector",
+                INVERTER_PASSWORD="test-only",
+            ),
+            patch.object(solar, "DATA_FILE", self.path),
+            patch.object(inverter, "fetch_data", sample),
+        ):
             async with solar.lifespan(solar.app):
                 await asyncio.wait_for(collected.wait(), 1)
                 nas = solar.app.state.qts

@@ -2,11 +2,12 @@
 
 import datetime as dt
 import logging
-from pathlib import Path
 import pickle
 import sqlite3
 import threading
 import time
+from collections.abc import Iterator
+from pathlib import Path
 
 logger = logging.getLogger("uvicorn.error")
 DAY = 24 * 3600
@@ -17,13 +18,15 @@ Reading = tuple[int, int]  # Unix timestamp and power in watts
 class LegacyReader(pickle.Unpickler):
     """Only datetime construction is needed by the old readings format."""
 
-    def find_class(self, module, name):
+    def find_class(self, module: str, name: str) -> type[dt.datetime]:
+        """Allow datetime objects and reject other global references in legacy pickles."""
         if (module, name) == ("datetime", "datetime"):
             return dt.datetime
         raise pickle.UnpicklingError("Unexpected type in legacy readings")
 
 
-def legacy_rows(path, now):
+def legacy_rows(path: Path, now: int) -> Iterator[Reading]:
+    """Yield valid timestamp and watt pairs from the past year in a trusted legacy file."""
     if path.is_symlink() or path.stat().st_size > 8 * 1024 * 1024:
         raise ValueError("Invalid legacy file")
     with path.open("rb") as f:
@@ -37,24 +40,27 @@ def legacy_rows(path, now):
                 yield timestamp, watts
 
 
-def open_database(path):
+def open_database(path: Path) -> sqlite3.Connection:
+    """Initialize SQLite, migrate legacy data once and remove expired samples."""
     db = sqlite3.connect(path, check_same_thread=False)
     db.execute("PRAGMA trusted_schema=OFF")
     db.execute("PRAGMA journal_mode=WAL")
     db.execute("PRAGMA synchronous=NORMAL")
     db.execute("PRAGMA wal_autocheckpoint=256")
     db.execute("PRAGMA journal_size_limit=1048576")
-    db.execute("CREATE TABLE IF NOT EXISTS readings "
-               "(ts INTEGER PRIMARY KEY, watts INTEGER NOT NULL)")
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS readings (ts INTEGER PRIMARY KEY, watts INTEGER NOT NULL)"
+    )
     now = int(time.time())
     with db:
         if not db.execute("PRAGMA user_version").fetchone()[0]:
             legacy = path.with_suffix(".pkl")
             if legacy.exists():
                 try:
-                    db.executemany("INSERT OR IGNORE INTO readings VALUES (?, ?)",
-                                   legacy_rows(legacy, now))
-                except (EOFError, ValueError, TypeError, OverflowError, pickle.UnpicklingError):
+                    db.executemany(
+                        "INSERT OR IGNORE INTO readings VALUES (?, ?)", legacy_rows(legacy, now)
+                    )
+                except EOFError, ValueError, TypeError, OverflowError, pickle.UnpicklingError:
                     logger.exception("Could not import legacy readings")
             db.execute("PRAGMA user_version=1")
         db.execute("DELETE FROM readings WHERE ts <= ?", (now - YEAR,))
@@ -64,22 +70,32 @@ def open_database(path):
 class Readings:
     """One connection shared by the collector and FastAPI worker threads."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path) -> None:
+        """Open the store and initialize its lock and cache revision."""
         self._db = open_database(path)
         self._lock = threading.Lock()
         self._revision = 0
 
-    def close(self):
+    def close(self) -> None:
+        """Close the SQLite connection after any in-flight database operation finishes."""
         with self._lock:
             self._db.close()
 
-    def record(self, timestamp: int, watts: int | None):
-        # Expire samples even during inverter outages.
+    def record(self, timestamp: int, watts: int | None) -> None:
+        """Save watts at a Unix timestamp and expire readings at least a year old.
+
+        A missing reading runs cleanup only. Advance the cache revision after
+        a committed insertion, replacement or deletion.
+        """
         with self._lock:
             with self._db:
-                removed = self._db.execute("DELETE FROM readings WHERE ts <= ?", (timestamp - YEAR,))
+                removed = self._db.execute(
+                    "DELETE FROM readings WHERE ts <= ?", (timestamp - YEAR,)
+                )
                 if watts is not None:
-                    self._db.execute("INSERT OR REPLACE INTO readings VALUES (?, ?)", (timestamp, watts))
+                    self._db.execute(
+                        "INSERT OR REPLACE INTO readings VALUES (?, ?)", (timestamp, watts)
+                    )
             if watts is not None or removed.rowcount:
                 self._revision += 1
 
@@ -100,7 +116,7 @@ class Readings:
             ).fetchall()
 
     def recent(self, hours: int, end: int | None = None) -> list[Reading]:
-        """Return the requested hours ending at the last recorded second."""
+        """Read the requested hours through end (Unix seconds), defaulting to the latest sample."""
         if end is None:
             _, last = self.snapshot()
             if not last:
