@@ -1,52 +1,93 @@
 #!/usr/bin/env python
-from pathlib import Path
-import sqlite3
+import asyncio
+from contextlib import asynccontextmanager
 import datetime as dt
 import io
 import json
+import logging
 import os
+from pathlib import Path
 import pickle
 import re
-import signal
+import sqlite3
+import ssl
 import threading
 import time
 
-from flask import Flask, Response, abort, render_template, request
-import requests
-from waitress import serve
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+import httpx
+import uvicorn
 
+import devices
 import qts
 
 os.environ["TZ"] = "Europe/Madrid"
 time.tzset()
 
-app = Flask(__name__)
-qts.protect(app)
+BASE = Path(__file__).resolve().parent
+logger = logging.getLogger("uvicorn.error")
 DATA_FILE = Path(os.environ.get("DATA_FILE", "data.sqlite3")).with_suffix(".sqlite3")
 POLL_SECONDS = 5
 DAY = 24 * 3600
 YEAR = 365 * DAY
 url = os.getenv("INVERTER_URL", "http://inverter/status.html")
-session = requests.Session()
-session.trust_env = False
 lock = threading.Lock()
 plot_lock = threading.Lock()
-stop = threading.Event()
 cache = {}
 
 
-@app.after_request
-def response_headers(response):
+@asynccontextmanager
+async def lifespan(app):
+    global db
+    user = os.getenv("INVERTER_USER")
+    password = inverter_password()
+    if not user or not password:
+        raise RuntimeError("Set INVERTER_USER and INVERTER_PASSWORD for the collector")
+    public = qts.origin(os.environ["QNAP_URL"])
+    api = qts.origin(os.getenv("QNAP_API_URL") or public)
+    app.state.qts_origin = public
+    tls = ssl.create_default_context(cafile=os.getenv("QNAP_CA_CERT") or None)
+    async with devices.client(base_url=api, verify=tls) as nas, devices.client(auth=(user, password)) as inverter:
+        app.state.qts = nas
+        cache.clear()
+        db = await asyncio.to_thread(open_database, DATA_FILE)
+        stop = asyncio.Event()
+        try:
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(collect_readings(inverter, stop))
+                try:
+                    yield
+                finally:
+                    stop.set()
+        finally:
+            await asyncio.to_thread(db.close)
+            app.state.qts = None
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+templates = Jinja2Templates(directory=BASE / "templates")
+app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
+qts.protect(app, templates)
+
+
+@app.middleware("http")
+async def protect_dashboard(request: Request, call_next):
+    response = await qts.authorize(request)
+    if response is None:
+        response = await call_next(request)
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; object-src 'none'; base-uri 'none'; "
         "frame-ancestors 'none'; form-action 'none'"
     )
-    if request.endpoint == "qts_login" and app.config["QTS_ORIGIN"]:
-        response.headers["Content-Security-Policy"] += "; frame-src " + app.config["QTS_ORIGIN"]
+    if request.url.path == "/login" and app.state.qts_origin:
+        response.headers["Content-Security-Policy"] += "; frame-src " + app.state.qts_origin
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Frame-Options"] = "DENY"
-    if not request.path.startswith("/static/"):
+    if not request.url.path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -93,7 +134,7 @@ def open_database(path):
                     db.executemany("INSERT OR IGNORE INTO readings VALUES (?, ?)",
                                    legacy_rows(legacy, now))
                 except (EOFError, ValueError, TypeError, OverflowError, pickle.UnpicklingError):
-                    app.logger.exception("Could not import legacy readings")
+                    logger.exception("Could not import legacy readings")
             db.execute("PRAGMA user_version=1")
         db.execute("DELETE FROM readings WHERE ts <= ?", (now - YEAR,))
     return db
@@ -134,34 +175,32 @@ def inverter_password():
     return os.getenv("INVERTER_PASSWORD", "")
 
 
-def fetch_data():
+async def fetch_data(inverter):
     try:
-        auth = (os.environ["INVERTER_USER"], inverter_password())
-        with session.get(url, auth=auth, timeout=5, allow_redirects=False,
-                         stream=True, headers={"Accept-Encoding": "identity"}) as response:
-            if response.status_code != 200 or response.headers.get("Content-Encoding", "identity") != "identity":
-                return None
-            body = response.raw.read(512 * 1024)
+        body = await devices.read(inverter, "GET", url, limit=512 * 1024)
         match = re.search(rb'var webdata_now_p = "([0-9]{1,9})";', body)
         if match:
             return int(match.group(1))
-    except (requests.RequestException, ValueError):
+    except (httpx.HTTPError, OSError, ValueError):
         pass
     return None
 
 
-def collect_readings():
+async def collect_readings(inverter, stop):
     delay = POLL_SECONDS
     while not stop.is_set():
-        watts = fetch_data()
+        watts = await fetch_data(inverter)
         if watts is None and delay == POLL_SECONDS:
-            app.logger.warning("Inverter unavailable, slowing down polling")
+            logger.warning("Inverter unavailable, slowing down polling")
         delay = min(delay * 2, 60) if watts is None else POLL_SECONDS
         try:
-            record(int(time.time()), watts)
+            await asyncio.to_thread(record, int(time.time()), watts)
         except sqlite3.Error:
-            app.logger.exception("Could not save reading")
-        stop.wait(delay)
+            logger.exception("Could not save reading")
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=delay)
+        except TimeoutError:
+            pass
 
 
 def chart_data(rows, start, end, live):
@@ -182,21 +221,24 @@ def chart_data(rows, start, end, live):
     return json.dumps(result, separators=(",", ":"))
 
 
-@app.route("/api/history")
-def history():
-    hours = request.args.get("hours", 1, type=int)
+@app.get("/api/history")
+def history(request: Request):
+    try:
+        hours = int(request.query_params.get("hours", "1"))
+    except ValueError:
+        raise HTTPException(400) from None
     if hours not in (1, 6, 12, 24):
-        abort(400)
-    export = request.args.get("format") == "csv"
-    day = request.args.get("date")
+        raise HTTPException(400)
+    export = request.query_params.get("format") == "csv"
+    day = request.query_params.get("date")
     now = int(time.time())
     if day:
         try:
             date = dt.date.fromisoformat(day)
         except ValueError:
-            abort(400)
+            raise HTTPException(400)
         if not dt.date.fromtimestamp(now - YEAR) <= date <= dt.date.today():
-            abort(400)
+            raise HTTPException(400)
         # Local midnight boundaries account for 23- and 25-hour days.
         start = int(dt.datetime.combine(date, dt.time()).timestamp())
         end = int(dt.datetime.combine(date + dt.timedelta(days=1), dt.time()).timestamp())
@@ -211,31 +253,33 @@ def history():
             end = last[0] if last else now
             start = end - hours * 3600
             if not export and key in cache:
-                return Response(cache[key], mimetype="application/json")
+                return Response(cache[key], media_type="application/json")
             rows = recent_rows(hours)
     if export:
         def csv():
             yield "Time (Europe/Madrid),Power (W)\n"
-            for t, v in rows:
-                yield f"{dt.datetime.fromtimestamp(t).isoformat()},{v}\n"
-        return Response(csv(), mimetype="text/csv", headers={
+            # Send batches, avoiding an async thread handoff for each reading.
+            for i in range(0, len(rows), 512):
+                yield "".join(f"{dt.datetime.fromtimestamp(t).isoformat()},{v}\n"
+                              for t, v in rows[i:i + 512])
+        return StreamingResponse(csv(), media_type="text/csv", headers={
             "Content-Disposition": f"attachment; filename=solar-{day or str(hours) + 'h'}.csv"})
 
     body = chart_data(rows, start, end, live)
     with lock:
         if not day and last and latest() == last:
             cache[key] = body
-    return Response(body, mimetype="application/json")
+    return Response(body, media_type="application/json")
 
 
-@app.route("/currentPower")
+@app.get("/currentPower", response_class=PlainTextResponse)
 def current_power():
     with lock:
         row = latest()
         return str(row[1] if row else None)
 
 
-@app.route("/maxPowerLast12h")
+@app.get("/maxPowerLast12h", response_class=PlainTextResponse)
 def get_max_power_last_12h():
     with lock:
         rows = recent_rows(12)
@@ -245,13 +289,13 @@ def get_max_power_last_12h():
     return f"{watts} W at {dt.datetime.fromtimestamp(t)}"
 
 
-@app.route("/plot.png")
+@app.get("/plot.png")
 def plot_png():
     # Only legacy PNG clients need to load the plotting libraries.
     with plot_lock:
         with lock:
             if "png" in cache:
-                return Response(cache["png"], mimetype="image/png")
+                return Response(cache["png"], media_type="image/png")
         from matplotlib.figure import Figure
         from matplotlib.backends.backend_agg import FigureCanvasAgg
 
@@ -275,36 +319,20 @@ def plot_png():
         with lock:
             if rows and latest() == rows[-1]:
                 cache["png"] = image
-        return Response(image, mimetype="image/png")
+        return Response(image, media_type="image/png")
 
 
-@app.route("/")
-def index():
-    return render_template("index.html")
+@app.get("/")
+def index(request: Request):
+    return templates.TemplateResponse(request, "index.html")
 
 
 @app.get("/sw.js")
-def service_worker():
-    # Serving at the origin root gives the worker scope over the dashboard.
-    return app.send_static_file("sw.js")
+async def service_worker():
+    return FileResponse(BASE / "static" / "sw.js", media_type="text/javascript")
 
 
 if __name__ == "__main__":
-    if not os.getenv("INVERTER_USER") or not inverter_password():
-        raise SystemExit("Set INVERTER_USER and INVERTER_PASSWORD for the collector")
-    db = open_database(DATA_FILE)
-    worker = threading.Thread(target=collect_readings, daemon=True)
-    worker.start()
-
-    def shutdown(*_):
-        raise SystemExit
-
-    signal.signal(signal.SIGTERM, shutdown)
-    try:
-        serve(app, port=5000, ident="SolarPowerPlotterWeb", connection_limit=64,
-              max_request_header_size=16384, max_request_body_size=1024, channel_timeout=30)
-    finally:
-        stop.set()
-        worker.join(timeout=7)
-        with lock:
-            db.close()
+    # A single process owns the collector and the SQLite connection.
+    uvicorn.run(app, host="0.0.0.0", port=5000, workers=1, access_log=False,
+                server_header=False, limit_concurrency=64, ws="none")

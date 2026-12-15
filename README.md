@@ -2,6 +2,12 @@
 
 This branch requires a valid QNAP QTS session for every dashboard, chart, API and CSV request. All authenticated NAS users see the same read-only readings. The collector signs in to the inverter separately, even when nobody is viewing Solarview. Use a read-only inverter account and HTTPS if supported.
 
+## Runtime
+
+Solarview runs FastAPI on Uvicorn with one worker. Start the server with `python SolarPowerPlotterWeb.py` after setting the environment variables in the Compose example. A single process keeps one inverter polling loop and one SQLite writer. Multiple Uvicorn workers would each poll the same inverter.
+
+The collector and QTS session checks use independent asynchronous HTTP clients. Each can wait for a device without blocking other requests. Synchronous SQLite operations and Matplotlib rendering run in worker threads. The collector starts with the FastAPI lifespan and stops before the database closes.
+
 ## Configure QTS authentication
 
 1. Serve Solarview at an HTTPS origin such as `https://solar.example.com` through a reverse proxy to the container's port 5000. Use a trusted certificate. Keep the container port private and disable proxy caching.
@@ -21,7 +27,7 @@ Open a private browser window. Before login, the dashboard should open the QTS s
 
 Copy `compose.example.yaml` to `compose.yaml`, set its permissions with `chmod 600 compose.yaml`, and set the QTS origin and enter the inverter URL, username and password in the copy. Keep this file private and out of shared repositories. Anyone with access to the file or container environment can read the password. No separate environment or password file is required.
 
-After the image is published, run `docker compose up -d --pull always` and open [Solarview](http://localhost:5000). To rotate the password, change it on the inverter, update `INVERTER_PASSWORD` in the Compose file, and run `docker compose up -d` again.
+After the image is published, run `docker compose up -d --pull always` and open the HTTPS dashboard address configured above. To rotate the password, change it on the inverter, update `INVERTER_PASSWORD` in the Compose file, and run `docker compose up -d` again.
 
 The app runs as UID 10001 and needs write access to the data volume. The web service stores a rolling 365 days in the `solar-data` volume. On first startup it imports eligible readings from an existing `data.pkl` in that volume. Only use trusted volumes. The original pickle file remains unchanged. Back up the volume before upgrading. Running `docker compose down -v` deletes the history.
 

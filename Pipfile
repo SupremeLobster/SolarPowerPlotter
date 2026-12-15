@@ -7,9 +7,10 @@ verify_ssl = true
 
 [packages]
 matplotlib = "*"
-requests = "*"
-flask = "*"
-waitress = "*"
+fastapi = "*"
+httpx = "*"
+jinja2 = "*"
+uvicorn = "*"
 
 [requires]
 python_version = "3.14"

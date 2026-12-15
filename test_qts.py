@@ -1,115 +1,141 @@
-import os
+import asyncio
 import unittest
 from unittest.mock import patch
 
-from flask import Flask
-import requests
+import httpx
 
+import devices
 import qts
 import SolarPowerPlotterWeb as solar
 
 OK = b"<QDocRoot><authPassed>1</authPassed><username>solar</username></QDocRoot>"
+DENIED = b"<QDocRoot><authPassed>0</authPassed></QDocRoot>"
 
 
-class QTSTests(unittest.TestCase):
-    def setUp(self):
-        self.client = solar.app.test_client()
+class QTSTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.calls = []
+        self.body = OK
 
-    def test_signed_out(self):
-        self.client.set_cookie("NAS_USER", "admin")
-        self.assertEqual(self.client.get("/?sid=ignored").location, "/login")
+        async def respond(request):
+            self.calls.append(request)
+            if request.url.path == "/cgi-bin/authLogout.cgi":
+                self.body = DENIED
+            return httpx.Response(200, content=self.body, headers={"set-cookie":"NAS_SID=ignored; Path=/"})
+
+        self.nas = await self.enterAsyncContext(devices.client(
+            base_url="https://internal.example.org", transport=httpx.MockTransport(respond)))
+        self.enterContext(patch.object(solar.app.state, "qts", self.nas, create=True))
+        self.enterContext(patch.object(solar.app.state, "qts_origin",
+                                       "https://solar.example.org:9443", create=True))
+        self.client = await self.enterAsyncContext(httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=solar.app), base_url="https://solar.example.org"))
+
+    async def test_signed_out(self):
+        self.client.cookies.set("NAS_USER", "admin")
+        self.assertEqual((await self.client.get("/?sid=ignored")).headers["location"], "/login")
         for path in ("/api/history", "/api/history?format=csv", "/currentPower",
-                     "/maxPowerLast12h", "/plot.png", "/auth/qts/status"):
+                     "/maxPowerLast12h", "/plot.png", "/auth/qts/status", "/docs", "/openapi.json"):
             with self.subTest(path=path):
-                response = self.client.get(path)
+                response = await self.client.get(path)
                 self.assertEqual(response.status_code, 401)
-                self.assertEqual(response.json, {"authenticated": False})
-                self.assertIn("no-store", response.headers["Cache-Control"])
+                self.assertEqual(response.json(), {"authenticated": False})
+                self.assertIn("no-store", response.headers["cache-control"])
+        self.assertFalse(self.calls)
 
-    def test_per_request_validation(self):
-        self.client.set_cookie("NAS_SID", "test-session")
-        with patch("qts.validate", side_effect=[200, 200, 401, 503]) as validate:
-            self.assertIn("Power generation", self.client.get("/").text)
-            self.assertTrue(self.client.get("/auth/qts/status").json["authenticated"])
-            self.assertEqual(self.client.get("/api/history").status_code, 401)
-            self.assertEqual(self.client.get("/plot.png").status_code, 503)
-            self.assertEqual(validate.call_count, 4)
-            self.assertTrue(all(call.args[0] == "test-session" for call in validate.call_args_list))
+    async def test_per_request_validation(self):
+        self.client.cookies.set("NAS_SID", "test-session")
+        self.assertIn("Power generation", (await self.client.get("/")).text)
+        self.assertTrue((await self.client.get("/auth/qts/status")).json()["authenticated"])
+        self.body = DENIED
+        self.assertEqual((await self.client.get("/api/history")).status_code, 401)
+        self.body = b"invalid"
+        self.assertEqual((await self.client.get("/plot.png")).status_code, 503)
+        self.assertEqual(len(self.calls), 4)
+        for call in self.calls:
+            self.assertEqual(str(call.url), "https://internal.example.org/cgi-bin/authLogin.cgi")
+            self.assertEqual(call.content, b"sid=test-session")
+            self.assertNotIn("cookie", call.headers)
+        self.assertEqual(len(self.nas.cookies), 0)
 
-    def test_configuration(self):
+    async def test_configuration(self):
         for bad in ("http://example.org", "https://example.org/login", "https://user@host",
                     "https://example.org; frame-src *", "https://example.org:70000"):
             with self.assertRaises(ValueError):
                 qts.origin(bad)
-        self.assertEqual(qts.validate("test-session", ""), 503)
+        self.assertEqual(await qts.validate("test-session", None), 503)
 
-    def test_login_and_distinct_api(self):
-        with patch.dict(os.environ, QNAP_URL="https://solar.example.org:9443",
-                        QNAP_API_URL="https://internal.example.org"):
-            app = Flask(solar.__name__)
-            qts.protect(app)
-            client = app.test_client()
-            login = client.get("/login")
-            self.assertIn("https://solar.example.org:9443/cgi-bin/login.html", login.text)
-            self.assertNotIn("internal.example.org", login.text)
-            client.set_cookie("NAS_SID", "test-session")
-            with patch("qts.validate", return_value=200) as validate:
-                self.assertEqual(client.get("/auth/qts/status").status_code, 200)
-                validate.assert_called_once_with("test-session", "https://internal.example.org")
+    async def test_login_and_distinct_api(self):
+        login = await self.client.get("/login")
+        self.assertIn("https://solar.example.org:9443/cgi-bin/login.html", login.text)
+        self.assertNotIn("internal.example.org", login.text)
+        self.assertIn("frame-src https://solar.example.org:9443", login.headers["content-security-policy"])
 
-    @patch.object(requests.Session, "post")
-    def test_validation(self, post):
-        api = "https://qts.example.org"
-        response = post.return_value.__enter__.return_value
-        response.status_code = 200
+    async def test_validation(self):
         for body, expected in (
             (OK, 200),
             (OK.replace(b"<username>solar</username>", b""), 503),
-            (OK.replace(b">1<", b">0<"), 401),
+            (DENIED, 401),
             (OK.replace(b"</QDocRoot>", b"<errorValue>1</errorValue></QDocRoot>"), 503),
             (OK.replace(b">1<", b">invalid<"), 503),
             (b"not XML", 503),
             (b"<html>Login</html>", 503),
             (b"x" * (1024 * 1024 + 1), 503),
         ):
-            response.raw.read.return_value = body
-            self.assertEqual(qts.validate("test-session", api), expected)
-        self.assertEqual(post.call_args.args, (api + "/cgi-bin/authLogin.cgi",))
-        self.assertEqual(post.call_args.kwargs["data"], {"sid": "test-session"})
-        self.assertFalse(post.call_args.kwargs["allow_redirects"])
-        response.status_code = 302
-        self.assertEqual(qts.validate("test-session", api), 503)
-        post.side_effect = requests.Timeout()
-        self.assertEqual(qts.validate("test-session", api), 503)
+            self.body = body
+            self.assertEqual(await qts.validate("test-session", self.nas), expected)
+        self.assertFalse(self.nas.follow_redirects)
+        with patch("devices.read", side_effect=httpx.ReadTimeout("timeout")):
+            self.assertEqual(await qts.validate("test-session", self.nas), 503)
 
-    def test_logout_requires_post_and_custom_header(self):
-        self.assertEqual(self.client.get("/auth/qts/logout").status_code, 405)
-        self.assertEqual(self.client.post("/auth/qts/logout").status_code, 403)
-        self.assertEqual(self.client.post("/auth/qts/resume").status_code, 403)
+    async def test_concurrent_sessions(self):
+        waiting, release = asyncio.Event(), asyncio.Event()
 
-    def test_logout_revocation_and_resume(self):
-        self.client.set_cookie("NAS_SID", "test-session")
-        with patch("qts.validate", side_effect=[200, 401]), patch.object(requests.Session, "post") as post:
-            post.return_value.__enter__.return_value.status_code = 200
-            response = self.client.post("/auth/qts/logout", headers={"X-Solarview-Action":"logout"})
-            self.assertTrue(response.json["logged_out"])
-            self.assertTrue(post.call_args.args[0].endswith("/cgi-bin/authLogout.cgi"))
-            self.assertEqual(post.call_args.kwargs["data"]["sid"], "test-session")
-            self.assertFalse(post.call_args.kwargs["allow_redirects"])
-        self.assertIsNone(self.client.get_cookie("NAS_SID"))
-        self.assertEqual(self.client.get_cookie(qts.LOGOUT_COOKIE).value, "done")
+        async def respond(request):
+            if request.content == b"sid=slow":
+                waiting.set()
+                await release.wait()
+                return httpx.Response(200, content=DENIED)
+            return httpx.Response(200, content=OK)
+
+        async with devices.client(base_url="https://qts.example.org",
+                                  transport=httpx.MockTransport(respond)) as nas:
+            solar.app.state.qts = nas
+            slow = asyncio.create_task(self.client.get("/auth/qts/status", headers={"cookie":"NAS_SID=slow"}))
+            try:
+                await asyncio.wait_for(waiting.wait(), 1)
+                other = await asyncio.wait_for(self.client.get("/auth/qts/status", headers={"cookie":"NAS_SID=fast"}), 1)
+                self.assertEqual(other.status_code, 200)
+                self.assertFalse(slow.done())
+            finally:
+                release.set()
+                self.assertEqual((await slow).status_code, 401)
+
+    async def test_logout_requires_post_and_custom_header(self):
+        self.assertEqual((await self.client.get("/auth/qts/logout")).status_code, 405)
+        self.assertEqual((await self.client.post("/auth/qts/logout")).status_code, 403)
+        self.assertEqual((await self.client.post("/auth/qts/resume")).status_code, 403)
+
+    async def test_logout_revocation_and_resume(self):
+        self.client.cookies.set("NAS_SID", "test-session", domain="solar.example.org")
+        response = await self.client.post("/auth/qts/logout", headers={"X-Solarview-Action":"logout"})
+        self.assertTrue(response.json()["logged_out"])
+        self.assertEqual(self.calls[1].url.path, "/cgi-bin/authLogout.cgi")
+        self.assertEqual(self.calls[1].content, b"sid=test-session&logout=1")
+        self.assertIsNone(self.client.cookies.get("NAS_SID"))
+        self.assertEqual(self.client.cookies.get(qts.LOGOUT_COOKIE), "done")
+        self.body = OK
+        self.client.cookies.set("NAS_SID", "new-session")
+        self.assertEqual((await self.client.get("/")).headers["location"], "/login")
+        await self.client.post("/auth/qts/resume", headers={"X-Solarview-Action":"resume"})
+        self.assertEqual((await self.client.get("/")).status_code, 200)
+
+    async def test_unconfirmed_logout_blocks_access(self):
+        self.client.cookies.set("NAS_SID", "test-session")
         with patch("qts.validate", return_value=200):
-            self.assertEqual(self.client.get("/").location, "/login")
-            self.client.post("/auth/qts/resume", headers={"X-Solarview-Action":"resume"})
-            self.assertEqual(self.client.get("/").status_code, 200)
-
-    def test_unconfirmed_logout_blocks_access(self):
-        self.client.set_cookie("NAS_SID", "test-session")
-        with patch("qts.validate", return_value=200), patch.object(requests.Session, "post") as post:
-            post.return_value.__enter__.return_value.status_code = 200
-            response = self.client.post("/auth/qts/logout", headers={"X-Solarview-Action":"logout"})
+            response = await self.client.post("/auth/qts/logout", headers={"X-Solarview-Action":"logout"})
             self.assertEqual(response.status_code, 503)
-            self.assertEqual(self.client.get_cookie(qts.LOGOUT_COOKIE).value, "retry")
-            self.assertEqual(self.client.post("/auth/qts/resume",
-                             headers={"X-Solarview-Action":"resume"}).status_code, 403)
-            self.assertEqual(self.client.get("/api/history").status_code, 401)
+            self.assertEqual(self.client.cookies.get(qts.LOGOUT_COOKIE), "retry")
+            response = await self.client.post("/auth/qts/resume", headers={"X-Solarview-Action":"resume"})
+            self.assertEqual(response.status_code, 403)
+            self.assertEqual((await self.client.get("/api/history")).status_code, 401)
