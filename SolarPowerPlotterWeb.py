@@ -63,7 +63,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
             app.state.reports = None
 
 
-app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(
+    title="Solarview",
+    version="3.0.0",
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 templates = Jinja2Templates(directory=BASE / "templates", context_processors=[i18n.context])
 
 

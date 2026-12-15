@@ -1,6 +1,6 @@
-# Solarview
+# Solarview 3.0.0
 
-This branch requires a valid QNAP QTS session for every dashboard, chart, API and CSV request. All authenticated NAS users see the same read-only readings. The collector signs in to the inverter separately, even when nobody is viewing Solarview. Use a read-only inverter account and HTTPS if supported.
+Solarview 3.0.0 requires a valid QNAP QTS session for every dashboard, chart, API and CSV request. All authenticated NAS users see the same read-only readings. The collector signs in to the inverter separately, even when nobody is viewing Solarview. Use a read-only inverter account and HTTPS if supported.
 
 ## Runtime
 
@@ -20,6 +20,7 @@ The collector and QTS session checks use independent asynchronous HTTP clients. 
 | `reports.py` | Summarize readings, cache charts and produce CSV and PNG output |
 | `qts.py` | Verify NAS sessions and handle login and logout |
 | `devices.py` | Share HTTP client settings, deadlines and response size limits |
+| `i18n.py` | Load translation catalogs and choose the display language |
 
 The HTML pages live in `templates/`. In `static/`, `dashboard.js` handles refreshes and controls, `chart.js` draws the chart and handles pointer and keyboard input, and `install.js` manages installation prompts. The login page uses `login.js`.
 
@@ -71,4 +72,4 @@ Serve the app at the root of a dedicated HTTPS hostname with a certificate trust
 - In Chrome or Edge, open the HTTPS dashboard and choose **Install Solarview** below the chart when offered, or use the browser's install menu.
 - On iPhone or iPad, open the HTTPS dashboard in Safari, choose **Share → Add to Home Screen**, enable **Open as Web App** if offered, and tap **Add**.
 
-Installation is supported, but this branch requires network access to verify the QTS session. It removes the previous offline dashboard cache on service worker activation.
+Installation is supported, but Solarview requires network access to verify the QTS session. It removes the previous offline dashboard cache on service worker activation.

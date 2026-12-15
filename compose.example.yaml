@@ -1,6 +1,6 @@
 services:
   solar-power-plotter:
-    image: supremelobsterdocker/solar-power-plotter:2.1.0-qts
+    image: supremelobsterdocker/solar-power-plotter:3.0.0
     environment:
       QNAP_URL: https://solar.example.com:9443
       INVERTER_USER: ''
