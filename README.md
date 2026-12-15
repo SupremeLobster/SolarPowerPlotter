@@ -23,6 +23,13 @@ The collector and QTS session checks use independent asynchronous HTTP clients. 
 
 The HTML pages live in `templates/`. In `static/`, `dashboard.js` handles refreshes and controls, `chart.js` draws the chart and handles pointer and keyboard input, and `install.js` manages installation prompts. The login page uses `login.js`.
 
+### Display languages
+
+Use the globe menu on the dashboard or Solarview’s sign-in and logout messages to choose Català or English. Solarview initially follows the browser's preferred supported language and falls back to English. A secure, host-only cookie remembers an explicit choice for one year. QTS controls the language inside its login frame, and the browser controls the native date picker.
+
+To add a language, copy `static/locales/en.json` to a new file named with its lowercase primary language code, such as `fr.json`. Translate the values, set `name` to the language's own name and `locale` to a matching regional tag, and preserve `{time}`. Keep the CSV heading to two comma-separated columns. Restart the app after updating the files, rebuilding the image for Docker. The selector discovers catalogs automatically. Run `python -m unittest` to check catalog completeness.
+
+
 ## Configure QTS authentication
 
 1. Serve Solarview at an HTTPS origin such as `https://solar.example.com` through a reverse proxy to the container's port 5000. Use a trusted certificate. Keep the container port private and disable proxy caching.

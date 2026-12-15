@@ -1,3 +1,4 @@
+import { t } from "./language.js";
 import { createChart } from "./chart.js";
 import "./install.js";
 
@@ -7,11 +8,12 @@ import "./install.js";
 const $ = (selector) =>
   /** @type {HTMLElement} */ (document.querySelector(selector));
 const day = /** @type {HTMLInputElement} */ ($("#day"));
+const numbers = new Intl.NumberFormat(t.locale);
 /** Format a reading or sample count. @param {number} value */
-const format = (value) => value.toLocaleString("en-US");
+const format = (value) => numbers.format(value);
 /** Use the inverter timezone for labels. @param {Intl.DateTimeFormatOptions} options */
 const madrid = (options) =>
-  new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Madrid", ...options });
+  new Intl.DateTimeFormat(t.locale, { timeZone: "Europe/Madrid", ...options });
 const tick = madrid({ hour: "2-digit", minute: "2-digit" });
 const clock = madrid({ timeStyle: "medium" });
 const date = madrid({ dateStyle: "medium" });
@@ -49,23 +51,25 @@ function render(data) {
   day.max = data.today;
   const stamp = count ? points[points.length - 1][0] * 1000 : 0;
   $("#status").textContent = day.value
-    ? "History"
+    ? t.history
     : live
-      ? "Live"
+      ? t.live
       : count
-        ? "Historical data"
-        : "Offline";
+        ? t.historical
+        : t.offline;
   $("#status").classList.toggle("live", live);
   $("#label").textContent = day.value
-    ? "Last power that day"
+    ? t.lastDay
     : live || !count
-      ? "Current power"
-      : "Last recorded power";
+      ? t.current
+      : t.last;
   $("#stamp").textContent = count
-    ? (live ? "Updated " : date.format(stamp) + " · ") + clock.format(stamp)
+    ? live
+      ? t.updated.replace("{time}", clock.format(stamp))
+      : date.format(stamp) + " · " + clock.format(stamp)
     : day.value
-      ? day.value
-      : "Waiting for the inverter";
+      ? date.format(new Date(day.value))
+      : t.waiting;
   $("#power").textContent = count ? format(points[points.length - 1][1]) : "—";
   $("#peak").textContent = count
     ? format(Math.max(...points.map((p) => p[1]))) + " W"
@@ -74,9 +78,7 @@ function render(data) {
     average !== undefined ? format(average) + " W" : "—";
   $("#count").textContent = count ? format(count) : "—";
   $("#empty").hidden = !!count;
-  $("#empty").textContent = day.value
-    ? "No readings for this day"
-    : "No readings yet";
+  $("#empty").textContent = day.value ? t.emptyDay : t.empty;
   chart.update(data, hours);
 }
 
@@ -89,7 +91,7 @@ $("#logout").onclick = async function startLogout() {
   controller = null;
   const status = document.createElement("p");
   status.setAttribute("role", "status");
-  status.textContent = "Logging out…";
+  status.textContent = t.loggingOut;
   document.body.replaceChildren(status);
   try {
     const response = await fetch("/auth/qts/logout", {
@@ -103,9 +105,9 @@ $("#logout").onclick = async function startLogout() {
       return;
     }
   } catch {}
-  status.textContent = "Could not confirm logout. Reconnect and retry.";
+  status.textContent = t.retryConnection;
   const retry = document.createElement("button");
-  retry.textContent = "Retry logout";
+  retry.textContent = t.retry;
   retry.id = "logout";
   retry.onclick = startLogout;
   document.body.append(retry);
@@ -186,7 +188,7 @@ function selectRange(button) {
   data = null;
   chart.update(data, hours);
   $("#empty").hidden = false;
-  $("#empty").textContent = "Loading readings…";
+  $("#empty").textContent = t.loading;
   refresh();
 }
 for (const button of document.querySelectorAll(".ranges button")) {
@@ -209,7 +211,23 @@ $(".calendar").onclick = () => {
 /** Hide the fallback input after date selection. */
 day.onblur = () => day.classList.remove("fallback");
 
-refresh();
+/** Restore the current view once after changing the display language. */
+$("#language").addEventListener(
+  "change",
+  () => {
+    history.replaceState({ date: day.value, hours }, "");
+  },
+  { capture: true },
+);
+const saved = history.state;
+if (saved?.hours) {
+  history.replaceState(null, "");
+  day.value = saved.date;
+  const preset = Array.from(document.querySelectorAll(".ranges button")).find(
+    (button) => button.textContent === saved.hours + "h",
+  );
+  selectRange(day.value ? null : (preset ?? $(".ranges button")));
+} else refresh();
 /** Suspend polling in the background and refresh before revealing data. */
 document.addEventListener("visibilitychange", () => {
   clearTimeout(timer);

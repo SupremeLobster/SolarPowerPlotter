@@ -8,6 +8,7 @@ import time
 from collections.abc import Iterator, Sequence
 from typing import NotRequired, TypedDict
 
+from .i18n import CATALOGS, DEFAULT
 from .storage import DAY, YEAR, Reading, Readings
 
 
@@ -54,9 +55,9 @@ def chart_data(rows: Sequence[Reading], start: int, end: int, live: bool) -> str
     return json.dumps(result, separators=(",", ":"))
 
 
-def csv_rows(rows: Sequence[Reading]) -> Iterator[str]:
+def csv_rows(rows: Sequence[Reading], lang: str = DEFAULT) -> Iterator[str]:
     """Yield a CSV header and batches of local timestamps and power in watts."""
-    yield "Time (Europe/Madrid),Power (W)\n"
+    yield CATALOGS[lang]["csv"] + "\n"
     # Batch rows to avoid one thread handoff per sample in StreamingResponse.
     for i in range(0, len(rows), 512):
         yield "".join(
@@ -64,22 +65,25 @@ def csv_rows(rows: Sequence[Reading]) -> Iterator[str]:
         )
 
 
-def render_png(rows: list[Reading]) -> bytes:
+def render_png(rows: list[Reading], lang: str = DEFAULT) -> bytes:
     """Render a legacy power plot, loading Matplotlib only when a PNG is requested."""
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
     from numpy import asarray
 
+    labels = CATALOGS[lang]
     fig = Figure(figsize=(16, 6))
     ax = fig.subplots()
-    ax.set(title="Solar Power Generation", xlabel="Time (last 24 hours)", ylabel="Power (W)")
+    ax.set(title=labels["plot"], xlabel=labels["xAxis"], ylabel=labels["yAxis"])
     ax.grid(True)
     if rows:
         times = asarray([dt.datetime.fromtimestamp(t) for t, _ in rows])
         ax.plot(times, [v for _, v in rows])
         t, v = peak_12h(rows)
-        ax.plot(asarray([dt.datetime.fromtimestamp(t)]), [v], "ro", label=f"Peak (12h): {v} W")
-        ax.plot(times[-1:], [rows[-1][1]], "go", label=f"Last: {rows[-1][1]} W")
+        ax.plot(
+            asarray([dt.datetime.fromtimestamp(t)]), [v], "ro", label=f"{labels['plotPeak']}: {v} W"
+        )
+        ax.plot(times[-1:], [rows[-1][1]], "go", label=f"{labels['plotLast']}: {rows[-1][1]} W")
         ax.legend()
         fig.autofmt_xdate()
     output = io.BytesIO()
@@ -97,7 +101,7 @@ class Reports:
         self._chart_lock = threading.Lock()
         self._plot_lock = threading.Lock()
         self._png: bytes | None = None
-        self._png_revision: int | None = None
+        self._png_key: tuple[int, str] | None = None
 
     def recent_chart(self, hours: int) -> str:
         """Reuse a summary until the readings, live status or local date change."""
@@ -117,12 +121,12 @@ class Reports:
                 self._charts[hours] = (key, body)
             return body
 
-    def plot(self) -> bytes:
-        """Render the last 24 hours once per store revision and return the PNG bytes."""
+    def plot(self, lang: str = DEFAULT) -> bytes:
+        """Reuse one PNG while the store revision and display language are unchanged."""
         with self._plot_lock:
             revision, last = self.store.snapshot()
-            if self._png is None or revision != self._png_revision:
+            if self._png is None or (revision, lang) != self._png_key:
                 rows = self.store.recent(24, last[0]) if last else []
-                self._png = render_png(rows)
-                self._png_revision = revision
+                self._png = render_png(rows, lang)
+                self._png_key = (revision, lang)
             return self._png

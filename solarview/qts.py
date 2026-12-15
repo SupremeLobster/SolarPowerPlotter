@@ -15,7 +15,7 @@ from fastapi.responses import (
 )
 from fastapi.templating import Jinja2Templates
 
-from . import devices
+from . import devices, i18n
 
 LOGOUT_COOKIE = "__Host-solarview-logout"
 PUBLIC_PATHS = {"/login", "/sw.js", "/auth/qts/logout", "/auth/qts/resume"}
@@ -101,7 +101,9 @@ def protect(app: FastAPI, templates: Jinja2Templates) -> None:
         """Show the NAS login frame or the logout state recorded by this browser."""
         public = app.state.qts_origin
         if not public:
-            return PlainTextResponse("QTS login is not configured.", status_code=503)
+            return PlainTextResponse(
+                i18n.CATALOGS[i18n.language(request)]["notConfigured"], status_code=503
+            )
         return templates.TemplateResponse(
             request,
             "login.html",

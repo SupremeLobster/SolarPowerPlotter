@@ -6,6 +6,7 @@ import time
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 
+from .i18n import language
 from .reports import Reports, chart_data, csv_rows, peak_12h
 from .storage import YEAR
 
@@ -55,7 +56,7 @@ def history(request: Request) -> Response:
 
     filename = f"solar-{day or str(hours) + 'h'}.csv"
     return StreamingResponse(
-        csv_rows(rows),
+        csv_rows(rows, language(request)),
         media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
@@ -81,4 +82,4 @@ def max_power_last_12h(request: Request) -> str:
 @router.get("/plot.png")
 def plot_png(request: Request) -> Response:
     """Return the cached PNG for clients using the original plot endpoint."""
-    return Response(request.app.state.reports.plot(), media_type="image/png")
+    return Response(request.app.state.reports.plot(language(request)), media_type="image/png")

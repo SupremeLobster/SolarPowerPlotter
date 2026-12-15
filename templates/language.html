@@ -1,0 +1,14 @@
+<label class="language" title="{{ t.language }}">
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="12" r="9" />
+    <ellipse cx="12" cy="12" rx="4" ry="9" />
+    <path d="M3 12h18" />
+  </svg>
+  <span aria-hidden="true">{{ lang | upper }}</span>
+  <select id="language" aria-label="{{ t.language }}">
+    {% for code, name in languages.items() %}
+    <option value="{{ code }}" lang="{{ code }}"{% if code == lang %} selected{% endif %}>{{ name }}</option>
+    {% endfor %}
+  </select>
+</label>
+<script type="application/json" id="translations">{{ t | tojson }}</script>

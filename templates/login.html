@@ -1,27 +1,30 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ lang }}">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Sign in with QTS · Solarview</title>
+    <title>{{ t.login }} · Solarview</title>
     <link rel="icon" href="/static/icon-192.png?v=2" />
     <link rel="stylesheet" href="/static/login.css" />
-    <script defer src="/static/login.js"></script>
+    <link rel="stylesheet" href="/static/language.css" />
+    <script type="module" src="/static/login.js"></script>
   </head>
   <body>
     {% if logout %}
     <main>
+      {% include "language.html" %}
       <img src="/static/icon-192.png?v=2" alt="" />
-      <p role="status">{{ 'Logged out of Solarview' if logout == 'done' else 'Unable to confirm QTS logout.' }}</p>
-      <button data-action="{{ 'resume' if logout == 'done' else 'logout' }}">{{ 'Sign in with QTS' if logout == 'done' else 'Retry logout' }}</button>
+      <p role="status">{{ t.loggedOut if logout == 'done' else t.unconfirmed }}</p>
+      <button data-action="{{ 'resume' if logout == 'done' else 'logout' }}">{{ t.login if logout == 'done' else t.retry }}</button>
     </main>
     {% else %}
-    <iframe title="QTS sign in" referrerpolicy="no-referrer" hidden></iframe>
+    <iframe title="{{ t.frame }}" referrerpolicy="no-referrer" hidden></iframe>
     <main hidden>
+      {% include "language.html" %}
       <p role="status"></p>
-      <a href="{{ login_url }}" target="_blank" rel="noopener noreferrer">Open QTS in another tab ↗</a>
+      <a href="{{ login_url }}" target="_blank" rel="noopener noreferrer">{{ t.newTab }}</a>
     </main>
-    <noscript><a href="{{ login_url }}">Open QTS to sign in</a></noscript>
+    <noscript><a href="{{ login_url }}">{{ t.open }}</a></noscript>
     {% endif %}
   </body>
 </html>

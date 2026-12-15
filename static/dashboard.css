@@ -460,3 +460,21 @@ footer {
     margin-right: 4px;
   }
 }
+@media (max-width: 520px) {
+  #status {
+    font-size: 0;
+    gap: 0;
+  }
+  header {
+    gap: 9px;
+  }
+  header .language {
+    min-width: 40px;
+  }
+  header .language svg {
+    display: none;
+  }
+  .summary > div {
+    text-align: center;
+  }
+}

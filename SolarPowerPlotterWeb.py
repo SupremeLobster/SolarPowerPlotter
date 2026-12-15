@@ -11,12 +11,12 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.base import RequestResponseEndpoint
 
-from solarview import devices, inverter, qts, routes
+from solarview import devices, i18n, inverter, qts, routes
 from solarview.reports import Reports
 from solarview.storage import Readings
 
@@ -64,7 +64,19 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-templates = Jinja2Templates(directory=BASE / "templates")
+templates = Jinja2Templates(directory=BASE / "templates", context_processors=[i18n.context])
+
+
+@app.get("/static/manifest.webmanifest")
+def manifest(lang: str = i18n.DEFAULT) -> JSONResponse:
+    """Localize the public install description even when the browser omits cookies."""
+    code = lang if lang in i18n.CATALOGS else i18n.DEFAULT
+    return JSONResponse(
+        {**i18n.MANIFEST, "lang": code, "description": i18n.CATALOGS[code]["description"]},
+        media_type="application/manifest+json",
+    )
+
+
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 qts.protect(app, templates)
 app.include_router(routes.router)

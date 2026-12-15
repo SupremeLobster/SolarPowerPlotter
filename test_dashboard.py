@@ -18,7 +18,7 @@ import httpx
 from PIL import Image
 
 import SolarPowerPlotterWeb as solar
-from solarview import devices, inverter, reports, storage
+from solarview import devices, i18n, inverter, reports, storage
 
 
 class DashboardTests(unittest.IsolatedAsyncioTestCase):
@@ -162,6 +162,41 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         path.write_bytes(pickle.dumps(Path("unexpected")))
         with self.assertRaises(pickle.UnpicklingError):
             list(storage.legacy_rows(path, self.now))
+
+    async def test_language_selection(self) -> None:
+        """Check browser negotiation, explicit preferences, fallback and localized exports."""
+        self.client.headers["Accept-Language"] = "fr, en;q=0.4, ca-AD;q=0.9"
+        page = (await self.client.get("/")).text
+        self.assertIn('<html lang="ca">', page)
+        self.assertIn("Potència generada", page)
+        self.assertIn("/static/manifest.webmanifest?lang=ca", page)
+        manifest = (await self.client.get("/static/manifest.webmanifest?lang=ca")).json()
+        self.assertEqual(manifest["description"], i18n.CATALOGS["ca"]["description"])
+        csv = await self.client.get("/api/history?format=csv")
+        self.assertTrue(csv.text.startswith("Hora (Europe/Madrid),Potència (W)"))
+        self.client.cookies.set("__Host-solarview-language", "en")
+        self.assertIn("Power generation", (await self.client.get("/")).text)
+        self.client.cookies.set("__Host-solarview-language", "unknown")
+        self.client.headers["Accept-Language"] = "fr, ca;q=0"
+        self.assertIn('<html lang="en">', (await self.client.get("/")).text)
+
+    def test_translation_catalogs(self) -> None:
+        """Require complete translations and a time placeholder in every catalog."""
+        for code, catalog in i18n.CATALOGS.items():
+            with self.subTest(language=code):
+                self.assertEqual(catalog.keys(), i18n.CATALOGS["en"].keys())
+                self.assertTrue(all(catalog.values()))
+                self.assertIn("{time}", catalog["updated"])
+
+    def test_plot_language(self) -> None:
+        """Never reuse a cached plot in another language."""
+        charts = reports.Reports(self.store)
+        with patch.object(reports, "render_png", side_effect=[b"en", b"ca"]) as render:
+            self.assertEqual(charts.plot("en"), b"en")
+            self.assertEqual(charts.plot("ca"), b"ca")
+            self.assertEqual(charts.plot("ca"), b"ca")
+            render.assert_called_with([], "ca")
+            self.assertEqual(render.call_count, 2)
 
     async def test_installable_dashboard(self) -> None:
         """Check the manifest, rounded icons, maskable icon and service worker type."""

@@ -1,16 +1,17 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ lang }}">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Solarview · Power dashboard</title>
+    <title>Solarview · {{ t.dashboard }}</title>
     <meta name="theme-color" content="#f6f7f8" />
     <meta name="apple-mobile-web-app-title" content="Solarview" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <link rel="manifest" href="/static/manifest.webmanifest" />
+    <link rel="manifest" href="/static/manifest.webmanifest?lang={{ lang }}" />
     <link rel="icon" href="/static/icon-192.png?v=2" />
     <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=2" />
     <link rel="stylesheet" href="/static/dashboard.css" />
+    <link rel="stylesheet" href="/static/language.css" />
     <script type="module" src="/static/dashboard.js"></script>
   </head>
   <body>
@@ -23,11 +24,12 @@
           /></svg
         >Solarview
       </h1>
-      <div id="status" role="status">Connecting</div>
+      <div id="status" role="status">{{ t.connecting }}</div>
+      {% include "language.html" %}
       <button
         id="theme"
-        title="Toggle dark mode"
-        aria-label="Dark mode"
+        title="{{ t.toggleTheme }}"
+        aria-label="{{ t.dark }}"
         aria-pressed="false"
       >
         <svg viewBox="0 0 24 24">
@@ -37,30 +39,30 @@
       <button
         id="logout"
         type="button"
-        aria-label="Log out"
-        title="Log out of QTS"
+        aria-label="{{ t.logout }}"
+        title="{{ t.logoutQts }}"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path
             d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M9 12h12m-5-5 5 5-5 5"
           />
         </svg>
-        <span>Log out</span>
+        <span>{{ t.logout }}</span>
       </button>
     </header>
     <main>
       <section class="hero">
         <h2>
           <svg viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-12h-7Z" /></svg
-          ><span id="label">Current power</span>
+          ><span id="label">{{ t.current }}</span>
         </h2>
         <div class="reading"><strong id="power">—</strong> W</div>
-        <div id="stamp">Waiting for the inverter</div>
+        <div id="stamp">{{ t.waiting }}</div>
       </section>
       <section class="card">
         <div class="toolbar">
-          <h2>Power generation</h2>
-          <div class="ranges" aria-label="Time range" role="group">
+          <h2>{{ t.generation }}</h2>
+          <div class="ranges" aria-label="{{ t.range }}" role="group">
             <button aria-pressed="true">1h</button><button>6h</button
             ><button>12h</button><button>24h</button>
           </div>
@@ -68,8 +70,8 @@
             <button
               type="button"
               class="calendar"
-              aria-label="Browse a day"
-              title="Browse a day"
+              aria-label="{{ t.browse }}"
+              title="{{ t.browse }}"
             >
               <svg viewBox="0 0 24 24">
                 <rect x="3" y="5" width="18" height="16" rx="3" />
@@ -79,15 +81,15 @@
             <input
               id="day"
               type="date"
-              aria-label="Select date"
+              aria-label="{{ t.selectDate }}"
               tabindex="-1"
             />
           </div>
           <a
             id="download"
             href="/api/history?hours=1&format=csv"
-            title="Download readings as CSV"
-            aria-label="Download readings as CSV"
+            title="{{ t.download }}"
+            aria-label="{{ t.download }}"
           >
             <svg viewBox="0 0 24 24">
               <path
@@ -99,10 +101,10 @@
         <div
           id="chart"
           tabindex="0"
-          aria-label="Power in watts. Use arrow keys to inspect readings."
+          aria-label="{{ t.chart }}"
         >
           <canvas></canvas>
-          <div id="empty">Loading readings…</div>
+          <div id="empty">{{ t.loading }}</div>
           <output hidden></output>
         </div>
         <div class="summary">
@@ -111,29 +113,29 @@
               ><svg viewBox="0 0 24 24">
                 <path d="m2 19 8-15 5 9 3-5 5 11Z" /></svg
             ></i>
-            <div>Peak power<strong id="peak">—</strong></div>
+            <div>{{ t.peak }}<strong id="peak">—</strong></div>
           </div>
           <div>
             <i
               ><svg viewBox="0 0 24 24">
                 <path d="M3 12h18M6 17v3m6-4v4m6-3v3M6 8V6m6 2V3m6 5V5" /></svg
             ></i>
-            <div>Average power<strong id="average">—</strong></div>
+            <div>{{ t.average }}<strong id="average">—</strong></div>
           </div>
           <div>
             <i
               ><svg viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5" /></svg
             ></i>
-            <div>Readings<strong id="count">—</strong></div>
+            <div>{{ t.readings }}<strong id="count">—</strong></div>
           </div>
         </div>
       </section>
     </main>
     <footer>
-      Times shown in Europe/Madrid
-      <button id="install" hidden>Install Solarview</button>
+      {{ t.timezone }}
+      <button id="install" hidden>{{ t.install }}</button>
       <p id="ios-install" hidden>
-        To install Solarview, tap Share → Add to Home Screen in Safari.
+        {{ t.ios }}
       </p>
     </footer>
   </body>

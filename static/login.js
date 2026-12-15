@@ -1,3 +1,4 @@
+import { t } from "./language.js";
 const message = /** @type {HTMLElement} */ (
   document.querySelector('[role="status"]')
 );
@@ -16,7 +17,7 @@ if (action) {
     action.disabled = true;
     const name = action.dataset.action;
     if (name !== "logout" && name !== "resume") {
-      problem("Unknown action. Reload to try again.");
+      problem(t.unknown);
       return;
     }
     try {
@@ -29,7 +30,7 @@ if (action) {
       if (!result.ok) throw Error();
       location.replace("/login");
     } catch {
-      problem("Unable to reach QTS. Please retry.");
+      problem(t.unreachable);
       action.disabled = false;
     }
   };
@@ -45,9 +46,7 @@ if (action) {
     location.protocol !== qts.protocol ||
     location.origin === qts.origin
   ) {
-    problem(
-      "Open Solarview on HTTPS using the same hostname as QTS on a different port.",
-    );
+    problem(t.origin);
   } else {
     /** @type {number | undefined} */
     let timer;
@@ -56,7 +55,7 @@ if (action) {
     /** Keep recovery instructions visible if the embedded login fails. */
     frame.onerror = () => {
       failed = true;
-      problem("The QTS sign-in page could not load.");
+      problem(t.frameError);
     };
     frame.src = qts.href;
     frame.hidden = false;
@@ -66,7 +65,7 @@ if (action) {
       if (checking || document.hidden) return;
       clearTimeout(timer);
       if (Date.now() > deadline) {
-        problem("Login timed out. Reload to try again.");
+        problem(t.timeout);
         return;
       }
       checking = true;
@@ -80,10 +79,10 @@ if (action) {
           location.replace("/");
           return;
         }
-        if (result.status !== 401) problem("QTS unavailable. Retrying…");
+        if (result.status !== 401) problem(t.unavailable);
         else if (!failed) help.hidden = true;
       } catch {
-        problem("Could not check the QTS session. Retrying…");
+        problem(t.checkError);
       }
       checking = false;
       timer = setTimeout(check, 3000);
