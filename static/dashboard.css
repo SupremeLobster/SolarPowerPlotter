@@ -408,3 +408,10 @@ footer {
     font-size: 18px;
   }
 }
+.qts-session {
+  display: inline;
+  margin-left: 12px;
+  background: transparent;
+  border: none;
+  text-underline-offset: 3px;
+}

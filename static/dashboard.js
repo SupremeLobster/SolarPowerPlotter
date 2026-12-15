@@ -81,23 +81,43 @@ async function refresh() {
     if (current !== controller) return;
     data = history;
     render();
-    if (day.value && day.value < data.today) controller = null;
+    document.body.hidden = document.hidden;
   } catch {
     if (current !== controller) return;
-    if (data) {
-      data.live = false;
-      render();
-    } else {
-      $("#empty").textContent = "Cannot reach Solarview. Retrying…";
-    }
-    $("#status").classList.remove("live");
-    $("#status").textContent = "Offline";
-    if (!data) $("#stamp").textContent = "Waiting for the server";
+    lockDashboard();
   } finally {
     clearTimeout(timeout);
     if (current === controller && !document.hidden)
-      timer = setTimeout(refresh, 5000);
+      timer =
+        day.value && data && day.value < data.today
+          ? setTimeout(checkSession, 15000)
+          : setTimeout(refresh, 5000);
   }
+}
+
+function lockDashboard() {
+  clearTimeout(timer);
+  controller?.abort();
+  controller = null;
+  document.body.replaceChildren();
+  location.replace("/login");
+}
+
+// Past dates do not need fresh readings, but still need a live QTS session.
+async function checkSession() {
+  const current = controller;
+  try {
+    const response = await fetch("/auth/qts/status", {
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok || (await response.json()).authenticated !== true)
+      lockDashboard();
+  } catch {
+    lockDashboard();
+  }
+  if (current === controller && !document.hidden) timer = setTimeout(checkSession, 15000);
 }
 
 function selectRange(button) {
@@ -245,14 +265,21 @@ new ResizeObserver(draw).observe(chart);
 refresh();
 document.addEventListener("visibilitychange", () => {
   clearTimeout(timer);
-  if (!document.hidden) refresh();
+  if (document.hidden) document.body.hidden = true;
+  else refresh();
 });
 
-window.addEventListener("online", refresh);
+window.addEventListener("pagehide", () => {
+  document.body.hidden = true;
+});
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) refresh();
+});
+window.addEventListener("offline", lockDashboard);
 
 if (window.isSecureContext && "serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch((error) => {
-    console.warn("Solarview offline support unavailable", error);
+    console.warn("Solarview service worker unavailable", error);
   });
 
   const standalone =

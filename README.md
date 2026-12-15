@@ -1,10 +1,25 @@
 # Solarview
 
-The dashboard is read-only and has no visitor login. Anyone who can reach port 5000 can see and download readings. Keep that port on a trusted network. The collector signs in to the inverter separately. Use an inverter account with read-only access and an HTTPS status URL if the device supports them. HTTP Basic authentication sends credentials without encryption over HTTP.
+This branch requires a valid QNAP QTS session for every dashboard, chart, API and CSV request. All authenticated NAS users see the same read-only readings. The collector signs in to the inverter separately, even when nobody is viewing Solarview. Use a read-only inverter account and HTTPS if supported.
+
+## Configure QTS authentication
+
+1. Serve Solarview at an HTTPS origin such as `https://solar.example.com` through a reverse proxy to the container's port 5000. Use a trusted certificate. Keep the container port private and disable proxy caching.
+2. On the same hostname, route HTTPS port 9443 to QTS system administration. Set `QNAP_URL` to `https://solar.example.com:9443` in the local Compose file. Replace the example hostname in both places. Preserve cookies, including the root-scoped `NAS_SID`. Do not log cookie headers or authentication request bodies.
+3. In [QTS system administration settings](https://docs.qnap.com/operating-system/qts/5.2.x/en-us/configuring-system-administration-settings-F6C72493.html), add the exact Solarview origin to the iframe **Allowed Websites** list. Leave protection enabled for other websites. If the frame is blocked, use **Open QTS in another tab**, sign in, and return to Solarview.
+4. The container must reach the QTS origin over HTTPS. If the public hostname cannot be reached internally, set `QNAP_API_URL` to a separate trusted HTTPS origin for QTS. Set `QNAP_CA_CERT` to the mounted path of a CA bundle if needed. The API endpoint must work without redirects.
+
+Solarview uses the [Koffan-qts login pattern](https://github.com/SupremeLobster/Koffan-qts/tree/qnap-qts-auth). The NAS handles passwords and MFA. Solarview posts the browser's session ID to QTS at `/cgi-bin/authLogin.cgi` for verification. A missing, invalid or unverifiable session cannot access readings. The QTS cookie must be available to both ports. Only run trusted applications on this hostname. Exposing QTS also exposes NAS administration, so limit network access to trusted devices or a VPN.
+
+To sign out, open **Manage QTS session** and sign out in QTS. Active charts recheck on each refresh and historical views check every 15 seconds. Previously downloaded files remain on the device.
+
+### Verify on the NAS
+
+Open a private browser window. Before login, the dashboard should open the QTS sign-in screen and `/api/history` should return 401. Sign in, verify the chart loads and reload without a second prompt. Sign out in QTS and confirm the dashboard returns to login and downloads are denied.
 
 ## Run with Docker Compose
 
-Copy `compose.example.yaml` to `compose.yaml`, set its permissions with `chmod 600 compose.yaml`, and enter the inverter URL, username and password in the copy. Keep this file private and out of shared repositories. Anyone with access to the file or container environment can read the password. No separate environment or password file is required.
+Copy `compose.example.yaml` to `compose.yaml`, set its permissions with `chmod 600 compose.yaml`, and set the QTS origin and enter the inverter URL, username and password in the copy. Keep this file private and out of shared repositories. Anyone with access to the file or container environment can read the password. No separate environment or password file is required.
 
 After the image is published, run `docker compose up -d --pull always` and open [Solarview](http://localhost:5000). To rotate the password, change it on the inverter, update `INVERTER_PASSWORD` in the Compose file, and run `docker compose up -d` again.
 
@@ -23,9 +38,9 @@ The x86-64 build script builds and pushes directly to Docker Hub. Keep the versi
 
 ## Install Solarview on a phone or desktop
 
-Serve the app at the root of a dedicated HTTPS hostname with a certificate trusted by your devices. On a NAS, a reverse proxy can forward that hostname to the container's HTTP port 5000 on the private network. Keep the dashboard private. Installation does not require public internet access. Plain HTTP on a LAN IP address does not support the service worker. For local testing, use `http://localhost:5000`.
+Serve the app at the root of a dedicated HTTPS hostname with a certificate trusted by your devices. On a NAS, a reverse proxy can forward that hostname to the container's HTTP port 5000 on the private network. Keep the dashboard private. Installation does not require public internet access. Plain HTTP on a LAN IP address does not support the service worker. For testing, use two HTTPS origins on the same hostname with different ports.
 
 - In Chrome or Edge, open the HTTPS dashboard and choose **Install Solarview** below the chart when offered, or use the browser's install menu.
 - On iPhone or iPad, open the HTTPS dashboard in Safari, choose **Share → Add to Home Screen**, enable **Open as Web App** if offered, and tap **Add**.
 
-After the first successful online visit, the dashboard interface can reopen offline. Readings and CSV downloads still require access to the server. Solarview retries automatically.
+Installation is supported, but this branch requires network access to verify the QTS session. It removes the previous offline dashboard cache on service worker activation.

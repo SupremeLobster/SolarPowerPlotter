@@ -15,10 +15,13 @@ from flask import Flask, Response, abort, render_template, request
 import requests
 from waitress import serve
 
+import qts
+
 os.environ["TZ"] = "Europe/Madrid"
 time.tzset()
 
 app = Flask(__name__)
+qts.protect(app)
 DATA_FILE = Path(os.environ.get("DATA_FILE", "data.sqlite3")).with_suffix(".sqlite3")
 POLL_SECONDS = 5
 DAY = 24 * 3600
@@ -38,6 +41,8 @@ def response_headers(response):
         "default-src 'self'; object-src 'none'; base-uri 'none'; "
         "frame-ancestors 'none'; form-action 'none'"
     )
+    if request.endpoint == "qts_login" and app.config["QTS_ORIGIN"]:
+        response.headers["Content-Security-Policy"] += "; frame-src " + app.config["QTS_ORIGIN"]
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Frame-Options"] = "DENY"
@@ -275,7 +280,7 @@ def plot_png():
 
 @app.route("/")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", qts_origin=app.config["QTS_ORIGIN"])
 
 
 @app.get("/sw.js")

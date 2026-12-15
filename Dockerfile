@@ -11,7 +11,7 @@ RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r
     && python -m pip check \
     && python -m pip uninstall -y pip
 
-COPY SolarPowerPlotterWeb.py ./
+COPY SolarPowerPlotterWeb.py qts.py ./
 COPY --chmod=755 run_waitress.sh ./
 COPY static/ static/
 COPY templates/ templates/

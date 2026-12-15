@@ -21,6 +21,9 @@ class DashboardTests(unittest.TestCase):
         solar.db = solar.open_database(self.path)
         self.addCleanup(lambda: solar.db.close())
         self.client = solar.app.test_client()
+        validation = patch("qts.validate", return_value=200)
+        validation.start()
+        self.addCleanup(validation.stop)
 
     def test_retention_and_reload(self):
         solar.record(self.now - solar.YEAR, 999)
@@ -76,7 +79,7 @@ class DashboardTests(unittest.TestCase):
         with patch("time.time", return_value=self.now + 20):
             self.assertFalse(self.client.get("/api/history").json["live"])
 
-    def test_inverter_only_authentication(self):
+    def test_separate_inverter_authentication(self):
         secret = self.path.with_name("password")
         secret.write_text("test-only")
         with patch.dict(os.environ, INVERTER_USER="collector", INVERTER_PASSWORD_FILE=str(secret)), \

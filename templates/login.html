@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sign in with QTS · Solarview</title>
+    <link rel="icon" href="/static/icon-192.png" />
+    <link rel="stylesheet" href="/static/login.css" />
+    <script defer src="/static/login.js"></script>
+  </head>
+  <body>
+    <header>
+      <strong><img src="/static/icon-192.png" alt="" />Solarview</strong>
+      <span role="status">Sign in to QTS to view solar generation.</span>
+      <a href="{{ login_url }}" target="_blank" rel="noopener noreferrer"
+        >Open QTS in another tab ↗</a
+      >
+    </header>
+    <iframe title="QTS sign in" referrerpolicy="no-referrer" hidden></iframe>
+    <noscript
+      >Sign in using the QTS link, then
+      <a href="/">return to Solarview</a>.</noscript
+    >
+  </body>
+</html>
