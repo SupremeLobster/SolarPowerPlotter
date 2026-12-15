@@ -1,0 +1,109 @@
+"""SQLite persistence, rolling retention and migration of legacy readings."""
+
+import datetime as dt
+import logging
+from pathlib import Path
+import pickle
+import sqlite3
+import threading
+import time
+
+logger = logging.getLogger("uvicorn.error")
+DAY = 24 * 3600
+YEAR = 365 * DAY
+Reading = tuple[int, int]  # Unix timestamp and power in watts
+
+
+class LegacyReader(pickle.Unpickler):
+    """Only datetime construction is needed by the old readings format."""
+
+    def find_class(self, module, name):
+        if (module, name) == ("datetime", "datetime"):
+            return dt.datetime
+        raise pickle.UnpicklingError("Unexpected type in legacy readings")
+
+
+def legacy_rows(path, now):
+    if path.is_symlink() or path.stat().st_size > 8 * 1024 * 1024:
+        raise ValueError("Invalid legacy file")
+    with path.open("rb") as f:
+        dates, values, *_ = LegacyReader(f).load()
+    if not isinstance(dates, list) or not isinstance(values, list):
+        raise ValueError("Invalid legacy records")
+    for date, watts in zip(dates, values):
+        if type(date) is dt.datetime and type(watts) is int and 0 <= watts < 10**9:
+            timestamp = int(date.timestamp())
+            if now - YEAR < timestamp <= now:
+                yield timestamp, watts
+
+
+def open_database(path):
+    db = sqlite3.connect(path, check_same_thread=False)
+    db.execute("PRAGMA trusted_schema=OFF")
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA synchronous=NORMAL")
+    db.execute("PRAGMA wal_autocheckpoint=256")
+    db.execute("PRAGMA journal_size_limit=1048576")
+    db.execute("CREATE TABLE IF NOT EXISTS readings "
+               "(ts INTEGER PRIMARY KEY, watts INTEGER NOT NULL)")
+    now = int(time.time())
+    with db:
+        if not db.execute("PRAGMA user_version").fetchone()[0]:
+            legacy = path.with_suffix(".pkl")
+            if legacy.exists():
+                try:
+                    db.executemany("INSERT OR IGNORE INTO readings VALUES (?, ?)",
+                                   legacy_rows(legacy, now))
+                except (EOFError, ValueError, TypeError, OverflowError, pickle.UnpicklingError):
+                    logger.exception("Could not import legacy readings")
+            db.execute("PRAGMA user_version=1")
+        db.execute("DELETE FROM readings WHERE ts <= ?", (now - YEAR,))
+    return db
+
+
+class Readings:
+    """One connection shared by the collector and FastAPI worker threads."""
+
+    def __init__(self, path: Path):
+        self._db = open_database(path)
+        self._lock = threading.Lock()
+        self._revision = 0
+
+    def close(self):
+        with self._lock:
+            self._db.close()
+
+    def record(self, timestamp: int, watts: int | None):
+        # Expire samples even during inverter outages.
+        with self._lock:
+            with self._db:
+                removed = self._db.execute("DELETE FROM readings WHERE ts <= ?", (timestamp - YEAR,))
+                if watts is not None:
+                    self._db.execute("INSERT OR REPLACE INTO readings VALUES (?, ?)", (timestamp, watts))
+            if watts is not None or removed.rowcount:
+                self._revision += 1
+
+    def snapshot(self) -> tuple[int, Reading | None]:
+        """Return a cache revision and its latest reading in one operation."""
+        with self._lock:
+            latest = self._db.execute(
+                "SELECT ts, watts FROM readings ORDER BY ts DESC LIMIT 1"
+            ).fetchone()
+            return self._revision, latest
+
+    def between(self, start: int, end: int) -> list[Reading]:
+        """Return readings from start (inclusive) to end (exclusive)."""
+        with self._lock:
+            return self._db.execute(
+                "SELECT ts, watts FROM readings WHERE ts >= ? AND ts < ? ORDER BY ts",
+                (start, end),
+            ).fetchall()
+
+    def recent(self, hours: int, end: int | None = None) -> list[Reading]:
+        """Return the requested hours ending at the last recorded second."""
+        if end is None:
+            _, last = self.snapshot()
+            if not last:
+                return []
+            end = last[0]
+        return self.between(end - hours * 3600 + 1, end + 1)

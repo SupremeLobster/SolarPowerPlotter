@@ -2,8 +2,10 @@ import asyncio
 import base64
 import datetime as dt
 import io
+import json
 import os
 from pathlib import Path
+from contextlib import closing
 import pickle
 import tempfile
 import time
@@ -14,7 +16,7 @@ import httpx
 from PIL import Image
 
 import SolarPowerPlotterWeb as solar
-import devices
+from solarview import devices, inverter, reports, storage
 
 
 class DashboardTests(unittest.IsolatedAsyncioTestCase):
@@ -23,67 +25,85 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "data.sqlite3"
         self.now = int(time.time())
-        solar.cache.clear()
-        solar.db = solar.open_database(self.path)
-        self.addCleanup(lambda: solar.db.close())
+        self.store = storage.Readings(self.path)
+        self.addCleanup(lambda: self.store.close())
+        self.enterContext(patch.object(solar.app.state, "reports", reports.Reports(self.store), create=True))
         self.enterContext(patch.object(solar.app.state, "qts", None, create=True))
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=solar.app),
                                        base_url="https://solar.example.org")
         self.addAsyncCleanup(self.client.aclose)
-        validation = patch("qts.validate", return_value=200)
+        validation = patch("solarview.qts.validate", return_value=200)
         validation.start()
         self.addCleanup(validation.stop)
 
     async def test_retention_and_reload(self):
-        solar.record(self.now - solar.YEAR, 999)
-        solar.record(self.now - solar.YEAR + 10, 123)
-        solar.record(self.now, None)
-        self.assertEqual(solar.db.execute("SELECT watts FROM readings").fetchall(), [(123,)])
-        solar.db.close()
-        solar.db = solar.open_database(self.path)
+        self.store.record(self.now - storage.YEAR, 999)
+        self.store.record(self.now - storage.YEAR + 10, 123)
+        self.store.record(self.now, None)
+        self.assertEqual(self.store.between(0, self.now), [(self.now - storage.YEAR + 10, 123)])
+        self.store.close()
+        self.store = storage.Readings(self.path)
+        solar.app.state.reports = reports.Reports(self.store)
         self.assertEqual((await self.client.get("/currentPower")).text, "123")
-        solar.record(self.now + 10, None)
-        self.assertIsNone(solar.latest())
+        self.store.record(self.now + 10, None)
+        self.assertEqual(self.store.recent(24), [])
 
     async def test_legacy_import(self):
-        dates = [dt.datetime.fromtimestamp(self.now - age) for age in (solar.YEAR + 10, 30)]
+        dates = [dt.datetime.fromtimestamp(self.now - age) for age in (storage.YEAR + 10, 30)]
         path = self.path.with_name("legacy.sqlite3")
         path.with_suffix(".pkl").write_bytes(pickle.dumps((dates, [99, 0], 0, 99, dates[0])))
         for _ in range(2):
-            db = solar.open_database(path)
+            db = storage.open_database(path)
             self.assertEqual(db.execute("SELECT watts FROM readings").fetchall(), [(0,)])
             db.close()
 
     async def test_chart(self):
         self.assertEqual((await self.client.get("/api/history")).json()["points"], [])
         self.assertEqual((await self.client.get("/api/history?hours=2")).status_code, 400)
-        count = solar.DAY // solar.POLL_SECONDS
-        with solar.db:
-            solar.db.executemany("INSERT INTO readings VALUES (?, ?)",
-                                 ((self.now - i*5, 1234 if i == 15000 else 100)
-                                  for i in range(count)))
+        count = storage.DAY // inverter.POLL_SECONDS
+        # Seed a full day in one transaction before the first chart request.
+        with closing(storage.open_database(self.path)) as db, db:
+            db.executemany("INSERT INTO readings VALUES (?, ?)",
+                           ((self.now - i * inverter.POLL_SECONDS, 1234 if i == 15000 else 100)
+                            for i in range(count)))
         url = "/api/history?hours=24"
         result = (await self.client.get(url)).json()
         self.assertLessEqual(len(result["points"]), 1202)
         self.assertEqual(max(v for t, v in result["points"]), 1234)
         self.assertEqual(result["count"], count)
-        with patch.object(solar, "chart_data", side_effect=AssertionError):
+        with patch.object(reports, "chart_data", side_effect=AssertionError):
             self.assertEqual((await self.client.get(url)).json(), result)
-        solar.record(self.now + 5, 333)
+        self.store.record(self.now + 5, 333)
         self.assertEqual((await self.client.get(url)).json()["points"][-1][1], 333)
         self.assertEqual(len((await self.client.get(url + "&format=csv")).content.splitlines()), count + 1)
 
+    async def test_reports_refresh_on_replacement_and_expiry(self):
+        charts = reports.Reports(self.store)
+        with patch.object(reports, "render_png", side_effect=[b"first", b"second", b"empty"]):
+            self.store.record(self.now, 123)
+            self.assertEqual(charts.plot(), b"first")
+            self.assertEqual(charts.plot(), b"first")
+            self.assertEqual(json.loads(charts.recent_chart(1))["average"], 123)
+
+            self.store.record(self.now, 456)
+            self.assertEqual(charts.plot(), b"second")
+            self.assertEqual(json.loads(charts.recent_chart(1))["average"], 456)
+
+            self.store.record(self.now + storage.YEAR, None)
+            self.assertEqual(charts.plot(), b"empty")
+            self.assertEqual(json.loads(charts.recent_chart(1))["points"], [])
+
     async def test_calendar(self):
-        then = self.now - 200 * solar.DAY
-        solar.record(then, 567)
-        solar.record(self.now, 0)
+        then = self.now - 200 * storage.DAY
+        self.store.record(then, 567)
+        self.store.record(self.now, 0)
         url = "/api/history?date=" + dt.date.fromtimestamp(then).isoformat()
         self.assertEqual((await self.client.get(url)).json()["points"], [[then, 567]])
         self.assertEqual((await self.client.get("/api/history?date=2001-01-01")).status_code, 400)
         self.assertEqual((await self.client.get("/api/history")).json()["points"], [[self.now, 0]])
 
     async def test_offline_transition(self):
-        solar.record(self.now, 0)
+        self.store.record(self.now, 0)
         self.assertTrue((await self.client.get("/api/history")).json()["live"])
         with patch("time.time", return_value=self.now + 20):
             self.assertFalse((await self.client.get("/api/history")).json()["live"])
@@ -97,10 +117,10 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         secret = self.path.with_name("password")
         secret.write_text("test-only")
         with patch.dict(os.environ, INVERTER_PASSWORD_FILE=str(secret)):
-            password = solar.inverter_password()
+            password = inverter.inverter_password()
         async with devices.client(auth=("collector", password),
                                   transport=httpx.MockTransport(respond)) as client:
-            self.assertEqual(await solar.fetch_data(client), 123)
+            self.assertEqual(await inverter.fetch_data(client), 123)
             self.assertFalse(client.follow_redirects)
         for route in ("/", "/api/history", "/currentPower", "/maxPowerLast12h", "/plot.png"):
             page = await self.client.get(route)
@@ -114,7 +134,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         path = self.path.with_suffix(".pkl")
         path.write_bytes(pickle.dumps(Path("unexpected")))
         with self.assertRaises(pickle.UnpicklingError):
-            list(solar.legacy_rows(path, self.now))
+            list(storage.legacy_rows(path, self.now))
 
     async def test_installable_dashboard(self):
         manifest_url = "/static/manifest.webmanifest"
@@ -140,16 +160,14 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         async def sample(inverter):
             collected.set()
             return 888
-        self.db_cleanup = solar.db
-        self.addCleanup(setattr, solar, "db", self.db_cleanup)
         with patch.dict(os.environ, QNAP_URL="https://solar.example.org:9443",
                         INVERTER_USER="collector", INVERTER_PASSWORD="test-only"), \
-                patch.object(solar, "DATA_FILE", self.path), patch.object(solar, "fetch_data", sample):
+                patch.object(solar, "DATA_FILE", self.path), patch.object(inverter, "fetch_data", sample):
             async with solar.lifespan(solar.app):
                 await asyncio.wait_for(collected.wait(), 1)
                 nas = solar.app.state.qts
             self.assertTrue(nas.is_closed)
-            self.assertEqual(self.db_cleanup.execute("SELECT watts FROM readings").fetchone(), (888,))
+            self.assertEqual(self.store.recent(1)[0][1], 888)
 
 
 if __name__ == "__main__":

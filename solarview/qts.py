@@ -7,7 +7,7 @@ import httpx
 from fastapi import Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 
-import devices
+from . import devices
 
 LOGOUT_COOKIE = "__Host-solarview-logout"
 PUBLIC_PATHS = {"/login", "/sw.js", "/auth/qts/logout", "/auth/qts/resume"}

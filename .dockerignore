@@ -3,5 +3,6 @@
 !SolarPowerPlotterWeb.py
 !static/
 !templates/
-!qts.py
-!devices.py
+!solarview/
+solarview/*
+!solarview/*.py

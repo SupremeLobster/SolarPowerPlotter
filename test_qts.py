@@ -4,8 +4,7 @@ from unittest.mock import patch
 
 import httpx
 
-import devices
-import qts
+from solarview import devices, qts
 import SolarPowerPlotterWeb as solar
 
 OK = b"<QDocRoot><authPassed>1</authPassed><username>solar</username></QDocRoot>"
@@ -85,7 +84,7 @@ class QTSTests(unittest.IsolatedAsyncioTestCase):
             self.body = body
             self.assertEqual(await qts.validate("test-session", self.nas), expected)
         self.assertFalse(self.nas.follow_redirects)
-        with patch("devices.read", side_effect=httpx.ReadTimeout("timeout")):
+        with patch.object(devices, "read", side_effect=httpx.ReadTimeout("timeout")):
             self.assertEqual(await qts.validate("test-session", self.nas), 503)
 
     async def test_concurrent_sessions(self):
@@ -132,7 +131,7 @@ class QTSTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unconfirmed_logout_blocks_access(self):
         self.client.cookies.set("NAS_SID", "test-session")
-        with patch("qts.validate", return_value=200):
+        with patch.object(qts, "validate", return_value=200):
             response = await self.client.post("/auth/qts/logout", headers={"X-Solarview-Action":"logout"})
             self.assertEqual(response.status_code, 503)
             self.assertEqual(self.client.cookies.get(qts.LOGOUT_COOKIE), "retry")

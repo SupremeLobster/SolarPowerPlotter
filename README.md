@@ -8,6 +8,21 @@ Solarview runs FastAPI on Uvicorn with one worker. Start the server with `python
 
 The collector and QTS session checks use independent asynchronous HTTP clients. Each can wait for a device without blocking other requests. Synchronous SQLite operations and Matplotlib rendering run in worker threads. The collector starts with the FastAPI lifespan and stops before the database closes.
 
+## Code map
+
+`SolarPowerPlotterWeb.py` starts the app, connects its components and applies the authentication middleware. The backend modules live in `solarview/`.
+
+| File | Responsibility |
+| --- | --- |
+| `inverter.py` | Poll the inverter, parse power readings and retry after outages |
+| `storage.py` | Manage SQLite, import legacy readings and enforce retention |
+| `routes.py` | Validate request parameters and serve the read-only API |
+| `reports.py` | Summarize readings, cache charts and produce CSV and PNG output |
+| `qts.py` | Verify NAS sessions and handle login and logout |
+| `devices.py` | Share HTTP client settings, deadlines and response size limits |
+
+The HTML pages live in `templates/`. In `static/`, `dashboard.js` handles refreshes and controls, `chart.js` draws the chart and handles pointer and keyboard input, and `install.js` manages installation prompts. The login page uses `login.js`.
+
 ## Configure QTS authentication
 
 1. Serve Solarview at an HTTPS origin such as `https://solar.example.com` through a reverse proxy to the container's port 5000. Use a trusted certificate. Keep the container port private and disable proxy caching.
