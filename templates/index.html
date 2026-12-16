@@ -164,10 +164,11 @@
           <details id="rates">
             <summary>{{ t.rates }}</summary>
             <div class="rate-fields">
-              <label>{{ t.price }}<input id="price" type="number" step="any" min="0" placeholder="—" /></label>
-              <label>{{ t.carbon }}<input id="carbon" type="number" step="any" min="0" placeholder="—" /></label>
+              <label>{{ t.price }}<input id="price" value="0.086" type="number" step="any" min="0" placeholder="—" /></label>
+              <label>{{ t.carbon }}<input id="carbon" value="258" type="number" step="any" min="0" placeholder="—" /></label>
             </div>
             <p class="estimate">{{ t.rateHelp }}</p>
+            <button type="button" id="reset-rates">{{ t.resetRates }}</button>
           </details>
           <div class="stats comparisons">
             <div>{{ t.meanDay }}<strong id="daily-mean"></strong><small id="daily-label"></small></div>

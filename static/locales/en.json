@@ -63,12 +63,12 @@
   "noEnergy": "No readings",
   "energyError": "Energy totals unavailable",
   "viewDay": "View day",
-  "rates": "Savings and CO₂ settings",
+  "rates": "Savings and CO₂e settings",
   "price": "Effective value (€/kWh)",
-  "carbon": "Avoided CO₂ (g/kWh)",
-  "rateHelp": "Enter your own rates. Each rate applies to all generation, including exports. Estimates are saved on this device only.",
+  "carbon": "Avoided CO₂e (g/kWh)",
+  "rateHelp": "Defaults use Girona City Council’s solar example and the 2025 grid factor published by the Catalan climate office. Estimates apply to all generation, including exports. Your rates are saved on this device.",
   "saved": "Estimated savings",
-  "avoided": "CO₂ avoided",
+  "avoided": "CO₂e avoided",
   "best": "Best day",
   "meanMonth": "Monthly average",
   "meanDay": "Daily average",
@@ -83,5 +83,6 @@
   "matched": "First {n} complete days",
   "monthsCount": "Months with readings",
   "daysCount": "Days with readings",
-  "selectYear": "Select year"
+  "selectYear": "Select year",
+  "resetRates": "Restore defaults"
 }

@@ -110,12 +110,20 @@ export function createInsights(select, amount) {
   }
   for (const field of [price, carbon]) {
     const key = "solarview." + field.id;
-    field.value = localStorage.getItem(key) ?? "";
+    field.value = localStorage.getItem(key) ?? field.defaultValue;
     field.oninput = () => {
       if (field.validity.valid) localStorage.setItem(key, field.value);
       impacts();
     };
   }
+  /** Remove custom rates so future default updates also apply to this browser. */
+  element("reset-rates").onclick = () => {
+    for (const field of [price, carbon]) {
+      localStorage.removeItem("solarview." + field.id);
+      field.value = field.defaultValue;
+    }
+    impacts();
+  };
   /** Show totals for the chosen year. Retain the focused cell during live refreshes. */
   function annual() {
     const y = year.value;

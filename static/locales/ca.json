@@ -63,12 +63,12 @@
   "noEnergy": "Sense lectures",
   "energyError": "No es poden consultar els totals d’energia",
   "viewDay": "Consulta el dia",
-  "rates": "Configuració de l’estalvi i del CO₂",
+  "rates": "Configuració de l’estalvi i del CO₂e",
   "price": "Valor efectiu (€/kWh)",
-  "carbon": "CO₂ evitat (g/kWh)",
-  "rateHelp": "Introdueix els teus valors. S’apliquen a tota la producció, inclosa l’energia exportada. Les preferències es desen només en aquest dispositiu.",
+  "carbon": "CO₂e evitat (g/kWh)",
+  "rateHelp": "Els valors predeterminats es basen en l’exemple d’autoconsum de l’Ajuntament de Girona i el factor de la xarxa del 2025 publicat per l’Oficina Catalana del Canvi Climàtic. Les estimacions inclouen els excedents. Els teus valors es desen en aquest dispositiu.",
   "saved": "Estalvi estimat",
-  "avoided": "CO₂ evitat",
+  "avoided": "CO₂e evitat",
   "best": "Millor dia",
   "meanMonth": "Mitjana mensual",
   "meanDay": "Mitjana diària",
@@ -83,5 +83,6 @@
   "matched": "Primers {n} dies complets",
   "monthsCount": "Mesos amb lectures",
   "daysCount": "Dies amb lectures",
-  "selectYear": "Tria l’any"
+  "selectYear": "Tria l’any",
+  "resetRates": "Restableix els valors predeterminats"
 }

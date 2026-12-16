@@ -884,3 +884,11 @@ header .theme {
     border-left: none;
   }
 }
+
+#reset-rates {
+  margin-top: 10px;
+  padding: 0 12px;
+  width: auto;
+  max-width: 100%;
+  font-size: 13px;
+}
