@@ -26,7 +26,7 @@ The authenticated `/api/energy` endpoint returns totals keyed by calendar day, m
 
 Open **Savings and CO₂ settings** to enter an effective electricity value in €/kWh and avoided emissions in grams of CO₂ per kWh. These optional rates stay in the browser and apply to all recorded generation, including exports. Use a blended rate if self-consumption and export values differ. Savings and avoided emissions are estimates based on the rates you enter.
 
-Daily averages use recorded days in the selected month. The year selector controls the best day, monthly average and heatmap. Averages include partial periods and measured zeros. For the current month, comparisons use matching elapsed whole days in both months and require data on each day. Earlier months compare recorded calendar totals. A zero baseline yields no percentage. Darker orange means higher production relative to the selected year's peak. Select a colored day to inspect its chart.
+Daily averages use recorded days in the selected month. The year selector controls the best day, monthly average and heatmap. Averages include partial periods and measured zeros. The dashboard compares the selected month with both the previous month and the same month a year earlier. Expand any month in the breakdown to see its year-over-year change and both kWh totals. For the current month, comparisons use matching elapsed whole days in both months and require data on each day. Earlier months compare recorded calendar totals. A zero baseline yields no percentage. Darker orange means higher production relative to the selected year's peak. Select a colored day to inspect its chart.
 
 ## Code map
 

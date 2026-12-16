@@ -848,3 +848,39 @@ header .theme {
     flex-wrap: wrap;
   }
 }
+
+.comparisons {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.comparisons small {
+  display: block;
+  line-height: 1.5;
+}
+.month-comparison {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 0 0 10px;
+}
+.month-comparison strong {
+  margin-left: 10px;
+  color: var(--ink);
+}
+@media (max-width: 740px) {
+  .comparisons {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 16px;
+  }
+  .comparisons span {
+    display: block;
+    line-height: 1.3;
+    min-height: 2.6em;
+  }
+  .comparisons > div:first-child {
+    grid-column: 1 / -1;
+  }
+  .comparisons > div:nth-child(2) {
+    padding-left: 0;
+    border-left: none;
+  }
+}

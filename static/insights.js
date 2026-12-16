@@ -11,6 +11,7 @@ const delta = new Intl.NumberFormat(t.locale, {
   maximumFractionDigits: 1,
   signDisplay: "exceptZero",
 });
+const kwh = new Intl.NumberFormat(t.locale, { maximumFractionDigits: 2 });
 const month = new Intl.DateTimeFormat(t.locale, {
   month: "short",
   year: "numeric",
@@ -31,11 +32,14 @@ function element(id) {
 }
 
 /** Compare calendar months, matching completed days for a month in progress.
- * @param {Totals} rows @param {string} key @param {string} today
+ * @param {Totals} rows
+ * @param {string} key Selected calendar month (YYYY-MM).
+ * @param {string} today Today's Madrid date.
+ * @param {1 | 12} offset Months back to compare.
  */
-function compare(rows, key, today) {
+export function compare(rows, key, today, offset) {
   const prior = new Date(key + "-01");
-  prior.setUTCDate(0);
+  prior.setUTCMonth(prior.getUTCMonth() + 1 - offset, 0);
   const previous = prior.toISOString().slice(0, 7);
   const current = key === today.slice(0, 7);
   const n = Math.min(Number(today.slice(8)) - 1, prior.getUTCDate());
@@ -57,13 +61,16 @@ function compare(rows, key, today) {
       b += right.kwh;
     }
   }
-  element("change").textContent =
-    valid && b > 0 ? delta.format((a - b) / b) : "—";
-  element("baseline").textContent =
-    month.format(new Date(key + "-01")) +
-    " / " +
-    month.format(prior) +
-    (current && n ? " · " + t.matched.replace("{n}", String(n)) : "");
+  const dates =
+    month.format(new Date(key + "-01")) + " / " + month.format(prior);
+  const scope = current && n ? " · " + t.matched.replace("{n}", String(n)) : "";
+  return {
+    change: valid && b > 0 ? delta.format((a - b) / b) : "—",
+    label: dates + scope,
+    values: valid
+      ? kwh.format(a) + " / " + kwh.format(b) + " kWh"
+      : t.noComparison,
+  };
 }
 
 /** Bind local rates, comparison metrics and a year picker to the existing chart.
@@ -192,7 +199,14 @@ export function createInsights(select, amount) {
       : "—";
     element("daily-label").textContent =
       month.format(new Date(iso)) + " · " + t.daysCount + " · " + days.length;
-    compare(rows, key, today);
+    const previous = compare(rows, key, today, 1);
+    const annualChange = compare(rows, key, today, 12);
+    element("change").textContent = previous.change;
+    element("baseline").textContent = previous.label;
+    element("previous-values").textContent = previous.values;
+    element("year-change").textContent = annualChange.change;
+    element("year-baseline").textContent = annualChange.label;
+    element("year-values").textContent = annualChange.values;
     const years = Array.from(
       new Set([
         iso.slice(0, 4),

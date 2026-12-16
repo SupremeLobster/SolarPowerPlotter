@@ -1,4 +1,4 @@
-import { createInsights } from "./insights.js";
+import { compare, createInsights } from "./insights.js";
 import { t } from "./language.js";
 
 /** @typedef {{kwh:number,covered:number,elapsed:number}} Total */
@@ -77,6 +77,18 @@ export function createEnergy(select) {
       group.append(heading);
       function fillDays() {
         if (!group.open || group.childElementCount > 1) return;
+        const annual = compare(rows, key, today, 12);
+        const summary = document.createElement("p");
+        summary.className = "month-comparison";
+        const change = document.createElement("strong");
+        change.textContent = annual.change;
+        summary.append(
+          annual.label,
+          document.createElement("br"),
+          annual.values,
+          change,
+        );
+        group.append(summary);
         for (const iso of keys.filter(
           (k) => k.length === 10 && k.startsWith(key),
         )) {

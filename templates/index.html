@@ -169,9 +169,10 @@
             </div>
             <p class="estimate">{{ t.rateHelp }}</p>
           </details>
-          <div class="stats">
+          <div class="stats comparisons">
             <div>{{ t.meanDay }}<strong id="daily-mean"></strong><small id="daily-label"></small></div>
-            <div>{{ t.compared }}<strong id="change"></strong><small id="baseline"></small></div>
+            <div><span>{{ t.compared }}</span><strong id="change"></strong><small id="baseline"></small><small id="previous-values"></small></div>
+            <div><span>{{ t.yearCompared }}</span><strong id="year-change"></strong><small id="year-baseline"></small><small id="year-values"></small></div>
           </div>
           <div class="annual-head">
             <h3>{{ t.heat }}</h3>
