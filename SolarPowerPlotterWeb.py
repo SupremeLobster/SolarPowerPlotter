@@ -2,6 +2,7 @@
 """Configure FastAPI, start the collector and serve Solarview."""
 
 import asyncio
+import hashlib
 import os
 import ssl
 import time
@@ -25,6 +26,16 @@ time.tzset()
 
 BASE = Path(__file__).resolve().parent
 DATA_FILE = Path(os.environ.get("DATA_FILE", "data.sqlite3")).with_suffix(".sqlite3")
+
+
+def asset_prefix(directory: Path) -> str:
+    """Version the entire module graph so relative imports use the same release as the HTML."""
+    digest = hashlib.sha256()
+    for path in sorted(directory.iterdir()):
+        if path.suffix in {".js", ".css"}:
+            digest.update(path.name.encode())
+            digest.update(path.read_bytes())
+    return f"/static/{digest.hexdigest()[:16]}"
 
 
 @asynccontextmanager
@@ -86,7 +97,12 @@ def manifest(lang: str = i18n.DEFAULT) -> JSONResponse:
     )
 
 
-app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
+# Keep stable paths for manifest icons and existing installations.
+assets = asset_prefix(BASE / "static")
+templates.env.globals["assets"] = assets
+files = StaticFiles(directory=BASE / "static")
+app.mount(assets, files, name="assets")
+app.mount("/static", files, name="static")
 qts.protect(app, templates)
 app.include_router(routes.router)
 

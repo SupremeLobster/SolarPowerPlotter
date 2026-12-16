@@ -242,6 +242,32 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(path=path):
                 self.assertEqual((await self.client.get(path)).status_code, 404)
 
+    def test_asset_version(self) -> None:
+        """Invalidate the entry point even when only an imported module or stylesheet changes."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "dashboard.js").write_text('import "./energy.js";')
+            module = root / "energy.js"
+            module.write_text("export const version = 1;")
+            initial = solar.asset_prefix(root)
+            self.assertEqual(initial, solar.asset_prefix(root))
+            module.write_text("export const version = 2;")
+            updated = solar.asset_prefix(root)
+            self.assertNotEqual(initial, updated)
+            (root / "dashboard.css").write_text("body { color: black }")
+            self.assertNotEqual(updated, solar.asset_prefix(root))
+
+    async def test_asset_urls(self) -> None:
+        """Resolve the dashboard, energy module and styles under the same cache key."""
+        html = (await self.client.get("/")).text
+        prefix = solar.asset_prefix(solar.BASE / "static")
+        self.assertIn(f'src="{prefix}/dashboard.js"', html)
+        self.assertIn(f'href="{prefix}/dashboard.css"', html)
+        for filename in ("dashboard.js", "energy.js", "insights.js", "dashboard.css", "solar.svg"):
+            with self.subTest(filename=filename):
+                response = await self.client.get(f"{prefix}/{filename}")
+                self.assertEqual(response.status_code, 200)
+
     async def test_installable_dashboard(self) -> None:
         """Check the manifest, rounded icons, maskable icon and service worker type."""
         manifest_url = "/static/manifest.webmanifest"
