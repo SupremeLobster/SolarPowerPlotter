@@ -1,3 +1,4 @@
+import { cachedEnergy, saveEnergy } from "./offline.js";
 import { compare, createInsights } from "./insights.js";
 import { t } from "./language.js";
 
@@ -48,7 +49,8 @@ export function createEnergy(select) {
   let today = "";
   let selected = "";
   let updated = 0;
-  let loading = false;
+  /** @type {AbortController | null} */
+  let loading = null;
 
   /** Group available history by calendar month, retaining expanded rows on refresh. */
   function breakdown() {
@@ -136,11 +138,36 @@ export function createEnergy(select) {
     status.hidden = true;
   }
 
+  /** Render the complete summary from either source. */
+  function showRows() {
+    today =
+      Object.keys(rows)
+        .filter((k) => k.length === 10)
+        .sort()
+        .at(-1) ?? selected;
+    render();
+    breakdown();
+  }
   /** Refresh about once a minute while the dashboard is visible, independently of chart requests.
    * @param {string} date Madrid calendar date.
+   * @param {boolean} offline Use saved totals without a request.
    * @param {()=>void} lock Clear the dashboard if QTS rejects the session.
    */
-  return async function update(date, lock) {
+  return async function update(date, offline, lock) {
+    if (offline) {
+      loading?.abort();
+      loading = null;
+      updated = 0;
+      selected = date;
+      if (!today) rows = cachedEnergy();
+      if (Object.keys(rows).length) showRows();
+      else {
+        totals.hidden = insights.hidden = history.hidden = true;
+        status.hidden = false;
+        status.textContent = t.uncached;
+      }
+      return;
+    }
     if (date !== selected) {
       selected = date;
       if (today) render();
@@ -152,34 +179,35 @@ export function createEnergy(select) {
       }
     }
     if (loading || Date.now() - updated < 60000) return;
-    loading = true;
+    const request = (loading = new AbortController());
     try {
       const response = await fetch("/api/energy", {
         cache: "no-store",
-        signal: AbortSignal.timeout(60000),
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(60000)]),
       });
-      if (response.status === 401 || response.status === 503) {
+      if (request !== loading || !totals.isConnected) return;
+      if (response.status === 401 || response.status === 403) {
         lock();
         return;
       }
       if (!response.ok) throw Error(String(response.status));
-      rows = await response.json();
-      today =
-        Object.keys(rows)
-          .filter((k) => k.length === 10)
-          .sort()
-          .at(-1) ?? date;
-      render();
-      breakdown();
+      const data = await response.json();
+      if (request !== loading || !totals.isConnected) return;
+      rows = data;
+      saveEnergy(rows);
+      showRows();
     } catch {
+      if (request !== loading || !totals.isConnected) return;
       rows = {};
       today = "";
       status.hidden = false;
       status.textContent = t.energyError;
       insights.hidden = totals.hidden = history.hidden = true;
     } finally {
-      updated = Date.now();
-      loading = false;
+      if (request === loading) {
+        updated = Date.now();
+        loading = null;
+      }
     }
   };
 }

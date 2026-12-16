@@ -56,6 +56,17 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(StopAsyncIteration):
                 await anext(stream)
 
+    async def test_unavailable_session(self) -> None:
+        """Distinguish a QTS outage from confirmed expiry and stop sending readings."""
+        with (
+            patch.object(live, "SESSION_INTERVAL", 0),
+            patch.object(qts, "authorize", return_value=Response(status_code=503)),
+        ):
+            stream = live.events(self.request, lambda: self.fail("unexpected reading"))
+            self.assertIn("event: unavailable", await anext(stream))
+            with self.assertRaises(StopAsyncIteration):
+                await anext(stream)
+
     def test_long_range_delta(self) -> None:
         """Sliding a full day should preserve interior buckets and all summary statistics."""
         rows = [(ts, ts % 37) for ts in range(5, 86401, 5)]

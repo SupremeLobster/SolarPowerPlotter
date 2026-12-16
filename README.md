@@ -12,7 +12,7 @@ The collector and QTS session checks use independent asynchronous HTTP clients. 
 
 The collector continues to query the inverter every five seconds when available. It wakes connected dashboards after committing a reading. Each stream begins with a fresh snapshot, followed by changed points, timestamps to remove and updated summary fields. The browser reconnects on transient interruptions and closes the stream when hidden, signed out or switching ranges.
 
-QTS access is checked when the stream opens and every 15 seconds thereafter, even when the inverter is offline. The dashboard clears on session rejection or after 30 seconds without a frame. Completed dates keep their separate QTS check. Energy estimates still refresh about once a minute.
+QTS access is checked when the stream opens and every 15 seconds thereafter, even when the inverter is offline. After 30 seconds without a frame, the dashboard switches to saved readings and checks the session. Completed dates keep their separate QTS check. Energy estimates still refresh about once a minute.
 
 The reverse proxy must forward `text/event-stream` responses promptly. Disable response buffering and caching for `/api/live` and allow an idle timeout of at least 30 seconds. To verify the proxy, open the browser network panel and check that one live request stays open and receives successive events.
 
@@ -101,4 +101,10 @@ Serve the app at the root of a dedicated HTTPS hostname with a certificate trust
 - In Chrome or Edge, open the HTTPS dashboard and choose **Install Solarview** below the chart when offered, or use the browser's install menu.
 - On iPhone or iPad, open the HTTPS dashboard in Safari, choose **Share → Add to Home Screen**, enable **Open as Web App** if offered, and tap **Add**.
 
-Installation is supported, but Solarview requires network access to verify the QTS session. It removes the previous offline dashboard cache on service worker activation.
+### Offline use
+
+Open the dashboard online once over HTTPS to save its interface and readings in that browser profile. Solarview keeps the latest energy summary, one sampled chart per viewed rolling range and up to seven recently viewed calendar days. Unvisited ranges, CSV exports and language changes require a connection. Browser storage can be evicted or cleared. Run `node --test test_offline.mjs` with Node 22.12+ to check snapshot retention.
+
+Anyone with access to that browser profile can see saved generation data while disconnected, even after the NAS session expires. Use a trusted device. The service worker only falls back to the saved dashboard when navigation fails. Login, QTS responses, live streams and exports are never served from the cache.
+
+Solarview checks QTS when connectivity returns and retries every 15 seconds while the offline dashboard is visible. A rejected session clears saved readings and opens login. A connection failure keeps the app in offline mode. Logging out clears readings locally right away. If disconnected, reconnect and retry logout to revoke the NAS session.

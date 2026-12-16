@@ -6,14 +6,15 @@
  * @param {string} query Selected hours or Madrid date.
  * @param {AbortSignal} signal Cancels the stream when the view changes.
  * @param {(chart:ChartData)=>void} display
- * @param {()=>void} lock Clear private content when access cannot be verified.
+ * @param {()=>void} expired Clear local readings after a confirmed rejection.
+ * @param {()=>void} interrupted Recheck QTS after an interruption.
  */
-export function subscribe(query, signal, display, lock) {
+export function subscribe(query, signal, display, expired, interrupted) {
   const source = new EventSource("/api/live?" + query);
   /** @type {Map<number,number>} */
   const points = new Map();
   // Bound silent connections, including proxies that buffer the event stream.
-  let watchdog = setTimeout(lock, 30000);
+  let watchdog = setTimeout(interrupted, 30000);
   signal.addEventListener(
     "abort",
     () => {
@@ -23,13 +24,14 @@ export function subscribe(query, signal, display, lock) {
     { once: true },
   );
   source.addEventListener("expired", () => {
-    if (!signal.aborted) lock();
+    if (!signal.aborted) expired();
+  });
+  source.addEventListener("unavailable", () => {
+    if (!signal.aborted) interrupted();
   });
   source.onerror = () => {
     if (signal.aborted) return;
-    document.body.hidden = true;
-    if (source.readyState === EventSource.CLOSED) lock();
-    // EventSource retries transient failures. The watchdog stays armed until data arrives.
+    interrupted();
   };
   source.onmessage = (event) => {
     if (signal.aborted) return;
@@ -40,7 +42,7 @@ export function subscribe(query, signal, display, lock) {
     for (const [timestamp, watts] of frame.points) points.set(timestamp, watts);
     frame.points = Array.from(points).sort((a, b) => a[0] - b[0]);
     clearTimeout(watchdog);
-    watchdog = setTimeout(lock, 30000);
+    watchdog = setTimeout(interrupted, 30000);
     display(frame);
   };
 }

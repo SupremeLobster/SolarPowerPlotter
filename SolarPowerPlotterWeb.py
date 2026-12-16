@@ -31,10 +31,16 @@ DATA_FILE = Path(os.environ.get("DATA_FILE", "data.sqlite3")).with_suffix(".sqli
 def asset_prefix(directory: Path) -> str:
     """Version the entire module graph so relative imports use the same release as the HTML."""
     digest = hashlib.sha256()
-    for path in sorted(directory.iterdir()):
-        if path.suffix in {".js", ".css"}:
-            digest.update(path.name.encode())
-            digest.update(path.read_bytes())
+    files = [
+        *directory.glob("*.js"),
+        *directory.glob("*.css"),
+        *directory.glob("*.svg"),
+        *directory.glob("locales/*.json"),
+        *directory.parent.glob("templates/*.html"),
+    ]
+    for path in sorted(files):
+        digest.update(path.name.encode())
+        digest.update(path.read_bytes())
     return f"/static/{digest.hexdigest()[:16]}"
 
 
@@ -135,7 +141,7 @@ def index(request: Request) -> Response:
 
 @app.get("/sw.js")
 async def service_worker() -> FileResponse:
-    """Serve the worker at the origin root so it can retire old dashboard caches."""
+    """Serve the worker at the origin root so it can support offline navigation."""
     return FileResponse(BASE / "static" / "sw.js", media_type="text/javascript")
 
 

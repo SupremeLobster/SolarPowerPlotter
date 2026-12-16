@@ -1,3 +1,5 @@
+import { clearReadings } from "./offline.js";
+clearReadings();
 import { t } from "./language.js";
 const message = /** @type {HTMLElement} */ (
   document.querySelector('[role="status"]')

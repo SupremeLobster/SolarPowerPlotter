@@ -47,8 +47,10 @@ async def events(request: Request, read: Callable[[], str]) -> AsyncGenerator[st
         # Capture before reading so a commit during the query cannot be lost.
         changed = feed.changed
         if loop.time() >= deadline:
-            if await qts.authorize(request) is not None:
-                yield "event: expired\ndata: {}\n\n"
+            denial = await qts.authorize(request)
+            if denial is not None:
+                event = "expired" if denial.status_code == 401 else "unavailable"
+                yield f"event: {event}\ndata: {{}}\n\n"
                 return
             deadline = loop.time() + SESSION_INTERVAL
         frame, previous = await asyncio.to_thread(chart_event, read, previous)

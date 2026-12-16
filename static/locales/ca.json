@@ -36,6 +36,8 @@
   "live": "En directe",
   "historical": "Dades històriques",
   "offline": "Sense connexió",
+  "cached": "Sense connexió · Es mostren les lectures desades. Les actualitzacions es reprendran quan tornis a tenir connexió.",
+  "uncached": "Aquest període no s’ha desat en aquest dispositiu.",
   "lastDay": "Última potència del dia",
   "last": "Última potència registrada",
   "updated": "Actualitzat a les {time}",

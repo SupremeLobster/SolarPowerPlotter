@@ -36,6 +36,8 @@
   "live": "Live",
   "historical": "Historical data",
   "offline": "Offline",
+  "cached": "Offline · Showing saved readings. Updates resume when you reconnect.",
+  "uncached": "This range hasn’t been saved on this device.",
   "lastDay": "Last power that day",
   "last": "Last recorded power",
   "updated": "Updated {time}",

@@ -1,3 +1,10 @@
+import {
+  charts,
+  readingsCleared,
+  clearReadings,
+  prepareShell,
+  saveChart,
+} from "./offline.js";
 import { subscribe } from "./live.js";
 import { createEnergy } from "./energy.js";
 import { t } from "./language.js";
@@ -117,9 +124,13 @@ function render(data) {
 }
 
 let signingOut = false;
+let offline = false;
+let lastInterruption = -Infinity;
+void prepareShell().catch(() => {});
 /** Cancel pending reads and hide private data before requesting QTS logout. */
 $("#logout").onclick = async function startLogout() {
   signingOut = true;
+  clearReadings();
   disconnect();
   const status = document.createElement("p");
   status.setAttribute("role", "status");
@@ -153,9 +164,13 @@ function disconnect() {
 }
 
 /** Stream live ranges and fetch completed calendar days only once. */
-async function refresh() {
+async function refresh(verified = false) {
   disconnect();
   if (signingOut || document.hidden) return;
+  if (offline || (!verified && !navigator.onLine)) {
+    showSaved();
+    return;
+  }
   const current = (controller = new AbortController());
   const query = day.value ? "date=" + day.value : "hours=" + hours;
   $("#download").setAttribute("href", "/api/history?" + query + "&format=csv");
@@ -165,8 +180,12 @@ async function refresh() {
    */
   function display(history) {
     if (current !== controller) return;
+    $("#cached").hidden = true;
+    $("#download").hidden = false;
+    $("#language").removeAttribute("disabled");
+    saveChart(query, history);
     render(history);
-    void updateEnergy(day.value || history.today, lockDashboard);
+    void updateEnergy(day.value || history.today, false, lockDashboard);
     document.body.hidden = document.hidden;
     if (day.value && day.value < history.today) {
       current.abort();
@@ -175,7 +194,7 @@ async function refresh() {
   }
 
   if (!day.value || day.value === day.max) {
-    subscribe(query, current.signal, display, lockDashboard);
+    subscribe(query, current.signal, display, lockDashboard, interrupted);
     return;
   }
   const timeout = setTimeout(() => current.abort(), 10000);
@@ -184,50 +203,109 @@ async function refresh() {
       signal: current.signal,
       cache: "no-store",
     });
+    if (current !== controller) return;
+    if (response.status === 401 || response.status === 403)
+      return lockDashboard();
     if (!response.ok) throw Error(String(response.status));
     const history = await response.json();
     if (current !== controller) return;
     display(history);
     // A date restored after a page reload can precede the first calendar bounds.
     if (day.value === history.today)
-      subscribe(query, current.signal, display, lockDashboard);
+      subscribe(query, current.signal, display, lockDashboard, interrupted);
   } catch {
-    if (current === controller) lockDashboard();
+    if (current === controller) showSaved();
   } finally {
     clearTimeout(timeout);
   }
 }
 
-/** Clear private content and return to login when access cannot be verified. */
-function lockDashboard() {
+/** Show only snapshots from this browser. Never present an old sample as live. */
+function showSaved() {
   if (signingOut) return;
   disconnect();
+  offline = true;
+  if (document.hidden) return;
+  const saved = charts();
+  const snapshot = saved[day.value ? "date=" + day.value : "hours=" + hours];
+  const latest = Object.values(saved).sort((a, b) =>
+    b.today.localeCompare(a.today),
+  )[0];
+  const today = latest?.today ?? new Date().toISOString().slice(0, 10);
+  render(
+    snapshot
+      ? { ...snapshot, live: false }
+      : {
+          start: 0,
+          end: 1,
+          today,
+          earliest: latest?.earliest ?? "",
+          points: [],
+          live: false,
+        },
+  );
+  if (!snapshot) {
+    chart.update(null, hours);
+    $("#empty").textContent = t.uncached;
+    $("#stamp").textContent = "—";
+  }
+  $("#status").textContent = t.offline;
+  $("#cached").hidden = false;
+  $("#download").hidden = true;
+  $("#language").toggleAttribute("disabled", true);
+  void updateEnergy(day.value || today, true, lockDashboard);
+  document.body.hidden = false;
+  timer = setTimeout(checkSession, 15000);
+}
+
+/** EventSource hides HTTP status codes. Ask QTS before retrying a failed stream. */
+function interrupted() {
+  showSaved();
+  // Let the scheduled check handle repeated failures behind a broken SSE proxy.
+  if (navigator.onLine && performance.now() - lastInterruption >= 5000) {
+    lastInterruption = performance.now();
+    void checkSession();
+  }
+}
+
+/** Remove saved data on a confirmed denial, including in other open windows. */
+function lockDashboard() {
+  if (signingOut) return;
+  signingOut = true;
+  disconnect();
+  clearReadings();
   document.body.replaceChildren();
   location.replace("/login");
 }
 
-/** Revalidate QTS access without refetching completed days. */
+/** Verify QTS before leaving offline mode or continuing a completed day. */
 async function checkSession() {
-  const current = controller;
+  if (signingOut || document.hidden) return;
+  disconnect();
+  const current = (controller = new AbortController());
   try {
     const response = await fetch("/auth/qts/status", {
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.any([current.signal, AbortSignal.timeout(8000)]),
     });
-    const authenticated =
-      response.ok && (await response.json()).authenticated === true;
     if (current !== controller) return;
-    if (!authenticated) {
-      lockDashboard();
-    } else if (current === controller && day.value && !document.hidden) {
-      void updateEnergy(day.value, lockDashboard);
+    if (response.status === 401 || response.status === 403)
+      return lockDashboard();
+    if (!response.ok) return showSaved();
+    const result = await response.json();
+    if (current !== controller) return;
+    if (result.authenticated !== true) return lockDashboard();
+    if (offline) {
+      offline = false;
+      void refresh(true);
+    } else {
+      void updateEnergy(day.value, false, lockDashboard);
+      timer = setTimeout(checkSession, 15000);
     }
   } catch {
-    if (current === controller) lockDashboard();
+    if (current === controller) showSaved();
   }
-  if (current === controller && !document.hidden)
-    timer = setTimeout(checkSession, 15000);
 }
 
 /** Load a preset range or the selected date. @param {Element | null} button Null for a calendar day. */
@@ -287,7 +365,10 @@ document.addEventListener("visibilitychange", () => {
     document.body.hidden = true;
   } else {
     restoreTheme();
-    refresh();
+    if (offline) {
+      showSaved();
+      void checkSession();
+    } else refresh();
   }
 });
 
@@ -298,6 +379,12 @@ window.addEventListener("pagehide", () => {
 });
 /** Revalidate a restored page before displaying its readings. */
 window.addEventListener("pageshow", (event) => {
-  if (event.persisted) refresh();
+  if (event.persisted) void (offline ? checkSession() : refresh());
 });
-window.addEventListener("offline", lockDashboard);
+window.addEventListener("offline", showSaved);
+window.addEventListener("online", () => {
+  if (offline) void checkSession();
+});
+window.addEventListener("storage", (event) => {
+  if (readingsCleared(event)) lockDashboard();
+});
