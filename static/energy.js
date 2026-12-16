@@ -1,3 +1,4 @@
+import { createInsights } from "./insights.js";
 import { t } from "./language.js";
 
 /** @typedef {{kwh:number,covered:number,elapsed:number}} Total */
@@ -40,6 +41,11 @@ export function createEnergy(select) {
   const months = /** @type {HTMLElement} */ (document.querySelector("#months"));
   /** @type {Record<string, Total>} */
   let rows = {};
+  const insights = /** @type {HTMLElement} */ (
+    document.querySelector("#insights")
+  );
+  const updateInsights = createInsights(select, amount);
+  let today = "";
   let selected = "";
   let updated = 0;
   let loading = false;
@@ -69,19 +75,24 @@ export function createEnergy(select) {
       value.textContent = amount(sum);
       heading.append(monthLabel.format(new Date(key + "-01")), bar, value);
       group.append(heading);
-      for (const iso of keys.filter(
-        (k) => k.length === 10 && k.startsWith(key),
-      )) {
-        const row = rows[iso];
-        const button = document.createElement("button");
-        button.disabled = !row.covered;
-        button.title = button.disabled ? t.noEnergy : t.viewDay;
-        const label = document.createElement("span");
-        label.textContent = dayLabel.format(new Date(iso));
-        button.append(label, amount(row));
-        button.onclick = () => select(iso);
-        group.append(button);
+      function fillDays() {
+        if (!group.open || group.childElementCount > 1) return;
+        for (const iso of keys.filter(
+          (k) => k.length === 10 && k.startsWith(key),
+        )) {
+          const row = rows[iso];
+          const button = document.createElement("button");
+          button.disabled = !row.covered;
+          button.title = button.disabled ? t.noEnergy : t.viewDay;
+          const label = document.createElement("span");
+          label.textContent = dayLabel.format(new Date(iso));
+          button.append(label, amount(row));
+          button.onclick = () => select(iso);
+          group.append(button);
+        }
       }
+      group.ontoggle = fillDays;
+      fillDays();
       months.append(group);
     }
   }
@@ -108,7 +119,8 @@ export function createEnergy(select) {
         ? t.coverage + " " + percent.format(ratio)
         : t.noEnergy;
     });
-    totals.hidden = false;
+    updateInsights(rows, selected, today);
+    insights.hidden = totals.hidden = false;
     status.hidden = true;
   }
 
@@ -119,7 +131,7 @@ export function createEnergy(select) {
   return async function update(date, lock) {
     if (date !== selected) {
       selected = date;
-      if (rows[date]) render();
+      if (today) render();
       else {
         updated = 0;
         totals.hidden = true;
@@ -140,13 +152,19 @@ export function createEnergy(select) {
       }
       if (!response.ok) throw Error(String(response.status));
       rows = await response.json();
+      today =
+        Object.keys(rows)
+          .filter((k) => k.length === 10)
+          .sort()
+          .at(-1) ?? date;
       render();
       breakdown();
     } catch {
       rows = {};
+      today = "";
       status.hidden = false;
       status.textContent = t.energyError;
-      totals.hidden = history.hidden = true;
+      insights.hidden = totals.hidden = history.hidden = true;
     } finally {
       updated = Date.now();
       loading = false;

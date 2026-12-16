@@ -9,7 +9,7 @@ from typing import NotRequired, TypedDict
 
 from .energy import EnergyTotal, midnight
 from .i18n import CATALOGS, DEFAULT
-from .storage import YEAR, Reading, Readings
+from .storage import Reading, Readings, retention_cutoff
 
 
 class ChartData(TypedDict):
@@ -33,7 +33,7 @@ def chart_data(rows: Sequence[Reading], start: int, end: int, live: bool) -> str
         points=[],
         live=live,
         today=dt.date.today().isoformat(),
-        earliest=dt.date.fromtimestamp(time.time() - YEAR).isoformat(),
+        earliest=dt.date.fromtimestamp(retention_cutoff(int(time.time()))).isoformat(),
     )
     if rows:
         result["average"] = round(sum(v for _, v in rows) / len(rows))
@@ -88,8 +88,8 @@ class Reports:
 
     def energy(self, now: int) -> dict[str, EnergyTotal]:
         """Aggregate retained kWh by ISO day, month and year, counting missing time as uncovered."""
-        cutoff = now - YEAR
-        day = dt.date.fromtimestamp(cutoff)
+        cutoff = retention_cutoff(now)
+        day = dt.date.fromtimestamp(self.store.earliest(cutoff, now))
         today = dt.date.fromtimestamp(now)
         totals: dict[str, EnergyTotal] = {}
         while day <= today:

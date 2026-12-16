@@ -10,11 +10,15 @@ The collector and QTS session checks use independent asynchronous HTTP clients. 
 
 ## Energy generated
 
-The day, month and year cards follow the date selected in the chart, defaulting to today in Europe/Madrid. Expand a month to see daily kWh and select a day to inspect its power curve. Current periods run through the latest update. Older periods can be partial because only the last 365 days are retained.
+The day, month and year cards follow the date selected in the chart, defaulting to today in Europe/Madrid. Expand a month to see daily kWh and select a day to inspect its power curve. Current periods run through the latest update. Older periods can be partial because only the last five calendar years are retained.
 
 The inverter supplies instantaneous watts. Solarview estimates kWh by integrating consecutive readings up to 15 seconds apart, splitting intervals at local midnight. Coverage measures the fraction of elapsed time covered by those intervals, including observed zero power. A dash means there are no usable intervals. Gaps can lead to underestimates.
 
-The authenticated `/api/energy` endpoint returns totals keyed by calendar day, month and year. The dashboard refreshes these estimates about once a minute while visible. Completed days are cached in memory and rebuilt on first use after a restart. No extra database tables are required.
+The authenticated `/api/energy` endpoint returns totals keyed by calendar day, month and year. The dashboard refreshes these estimates about once a minute while visible. Completed days are cached in the SQLite `daily_energy` table. Expired summaries are pruned alongside readings. The first request after upgrading may take longer while the cache fills. Previously expired readings cannot be restored by increasing the limit.
+
+Open **Savings and CO₂ settings** to enter an effective electricity value in €/kWh and avoided emissions in grams of CO₂ per kWh. These optional rates stay in the browser and apply to all recorded generation, including exports. Use a blended rate if self-consumption and export values differ. Savings and avoided emissions are estimates based on the rates you enter.
+
+Daily averages use recorded days in the selected month. The year selector controls the best day, monthly average and heatmap. Averages include partial periods and measured zeros. For the current month, comparisons use matching elapsed whole days in both months and require data on each day. Earlier months compare recorded calendar totals. A zero baseline yields no percentage. Darker orange means higher production relative to the selected year's peak. Select a colored day to inspect its chart.
 
 ## Code map
 
@@ -65,7 +69,7 @@ Copy `compose.example.yaml` to `compose.yaml`, set its permissions with `chmod 6
 
 After the image is published, run `docker compose up -d --pull always` and open the HTTPS dashboard address configured above. To rotate the password, change it on the inverter, update `INVERTER_PASSWORD` in the Compose file, and run `docker compose up -d` again.
 
-The app runs as UID 10001 and needs write access to the data volume. The web service stores a rolling 365 days in the `solar-data` volume. On first startup it imports eligible readings from an existing `data.pkl` in that volume. Only use trusted volumes. The original pickle file remains unchanged. Back up the volume before upgrading. Running `docker compose down -v` deletes the history.
+The app runs as UID 10001 and needs write access to the data volume. The web service stores a rolling five years of readings in the `solar-data` volume. On first startup it imports eligible readings from an existing `data.pkl` in that volume. Only use trusted volumes. The original pickle file remains unchanged. Back up the volume before upgrading. Running `docker compose down -v` deletes the history.
 
 ## Build and update
 

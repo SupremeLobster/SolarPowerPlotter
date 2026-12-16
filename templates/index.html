@@ -156,8 +156,39 @@
             <strong></strong>
             <progress max="1"></progress>
             <small></small>
+            <div class="impacts" hidden></div>
           </div>
           {% endfor %}
+        </div>
+        <div id="insights" hidden>
+          <details id="rates">
+            <summary>{{ t.rates }}</summary>
+            <div class="rate-fields">
+              <label>{{ t.price }}<input id="price" type="number" step="any" min="0" placeholder="—" /></label>
+              <label>{{ t.carbon }}<input id="carbon" type="number" step="any" min="0" placeholder="—" /></label>
+            </div>
+            <p class="estimate">{{ t.rateHelp }}</p>
+          </details>
+          <div class="stats">
+            <div>{{ t.meanDay }}<strong id="daily-mean"></strong><small id="daily-label"></small></div>
+            <div>{{ t.compared }}<strong id="change"></strong><small id="baseline"></small></div>
+          </div>
+          <div class="annual-head">
+            <h3>{{ t.heat }}</h3>
+            <select id="energy-year" aria-label="{{ t.selectYear }}"></select>
+          </div>
+          <div class="stats">
+            <div>{{ t.meanMonth }}<strong id="monthly-mean"></strong><small id="monthly-label"></small></div>
+            <div>{{ t.best }}<button id="best-day"></button><small id="best-label"></small></div>
+          </div>
+          <div class="heat-scroll"><div id="heatmap"></div></div>
+          <div class="heat-key">
+            <span class="tile"></span>{{ t.none }}
+            <span>{{ t.less }}</span>
+            {% for n in range(6) %}<span class="tile" data-level="{{ n }}"></span>{% endfor %}
+            <span>{{ t.more }}</span>
+          </div>
+          <p class="estimate">{{ t.basis }}</p>
         </div>
         <details id="energy-history" hidden>
           <summary>{{ t.breakdown }}</summary>

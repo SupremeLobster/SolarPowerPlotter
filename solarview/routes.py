@@ -9,7 +9,7 @@ from fastapi.responses import Response, StreamingResponse
 from .energy import EnergyTotal, midnight
 from .i18n import language
 from .reports import Reports, chart_data, csv_rows
-from .storage import YEAR
+from .storage import retention_cutoff
 
 router = APIRouter()
 
@@ -20,7 +20,7 @@ def day_window(day: str) -> tuple[int, int]:
         date = dt.date.fromisoformat(day)
     except ValueError:
         raise HTTPException(400) from None
-    if not dt.date.fromtimestamp(time.time() - YEAR) <= date <= dt.date.today():
+    if not dt.date.fromtimestamp(retention_cutoff(int(time.time()))) <= date <= dt.date.today():
         raise HTTPException(400)
     return midnight(date), midnight(date + dt.timedelta(days=1))
 
@@ -44,7 +44,7 @@ def history(request: Request) -> Response:
     day = request.query_params.get("date")
     if day:
         start, end = day_window(day)
-        earliest = int(time.time()) - YEAR + 1
+        earliest = retention_cutoff(int(time.time())) + 1
         rows = reports.store.between(max(start, earliest), end)
         if not export:
             return Response(chart_data(rows, start, end, live=False), media_type="application/json")

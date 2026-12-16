@@ -45,22 +45,53 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(validation.stop)
 
     async def test_retention_and_reload(self) -> None:
-        """Check the one-year cutoff across restarts and missed samples."""
-        self.store.record(self.now - storage.YEAR, 999)
-        self.store.record(self.now - storage.YEAR + 10, 123)
+        """Check the five-year cutoff across restarts and missed samples."""
+        cutoff = storage.retention_cutoff(self.now)
+        self.store.record(cutoff, 999)
+        self.store.record(cutoff + 10, 123)
         self.store.record(self.now, None)
-        self.assertEqual(self.store.between(0, self.now), [(self.now - storage.YEAR + 10, 123)])
+        self.assertEqual(self.store.between(0, self.now), [(cutoff + 10, 123)])
         self.store.close()
         self.store = storage.Readings(self.path)
         solar.app.state.reports = reports.Reports(self.store)
         history = (await self.client.get("/api/history")).json()
-        self.assertEqual(history["points"], [[self.now - storage.YEAR + 10, 123]])
+        self.assertEqual(history["points"], [[cutoff + 10, 123]])
         self.store.record(self.now + 10, None)
         self.assertEqual(self.store.recent(24), [])
 
+    async def test_five_year_history(self) -> None:
+        """Keep older dates browsable and restore their energy after restarting SQLite."""
+        ts = int(dt.datetime.combine(
+            dt.date.today() - dt.timedelta(days=4 * 365), dt.time(12)
+        ).timestamp())
+        iso = dt.date.fromtimestamp(ts).isoformat()
+        self.store.record(ts, 1000)
+        self.store.record(ts + 10, 1000)
+        history = (await self.client.get("/api/history?date=" + iso)).json()
+        self.assertEqual(history["points"][0], [ts, 1000])
+        self.assertLess(history["earliest"], iso)
+        self.assertEqual((await self.client.get("/api/history?date=2000-01-01")).status_code, 400)
+        start = energy.midnight(dt.date.fromtimestamp(ts))
+        end = energy.midnight(dt.date.fromtimestamp(ts) + dt.timedelta(days=1))
+        cutoff = storage.retention_cutoff(self.now)
+        total = self.store.day_total(start, end, cutoff, self.now)
+        self.store.close()
+        self.store = storage.Readings(self.path)
+        with patch.object(storage, "integrate", side_effect=AssertionError):
+            self.assertEqual(self.store.day_total(start, end, cutoff, self.now), total)
+        self.store.record(self.now + 2 * 365 * storage.DAY, None)
+        self.assertEqual(self.store._db.execute("SELECT COUNT(*) FROM daily_energy").fetchone()[0], 0)
+
+    def test_leap_retention(self) -> None:
+        """Use calendar years including intervening leap days."""
+        for year, day, expected in [(2028, 29, 28), (2029, 28, 28)]:
+            now = dt.datetime(year, 2, day, 12, tzinfo=dt.UTC)
+            cutoff = storage.retention_cutoff(int(now.timestamp()))
+            self.assertEqual(cutoff, now.replace(year=year - 5, day=expected).timestamp())
+
     async def test_legacy_import(self) -> None:
         """Verify that a legacy file imports once and preserves zero-watt readings."""
-        dates = [dt.datetime.fromtimestamp(self.now - age) for age in (storage.YEAR + 10, 30)]
+        dates = [dt.datetime.fromtimestamp(ts) for ts in (storage.retention_cutoff(self.now)-10, self.now-30)]
         path = self.path.with_name("legacy.sqlite3")
         path.with_suffix(".pkl").write_bytes(pickle.dumps((dates, [99, 0], 0, 99, dates[0])))
         for _ in range(2):
@@ -104,7 +135,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.store.record(self.now, 456)
         self.assertEqual(json.loads(charts.recent_chart(1))["average"], 456)
 
-        self.store.record(self.now + storage.YEAR, None)
+        self.store.record(self.now + 1827 * storage.DAY, None)
         self.assertEqual(json.loads(charts.recent_chart(1))["points"], [])
 
     async def test_energy(self) -> None:
@@ -113,8 +144,8 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         ts = start - 90000
         self.store.record(ts, 1000)
         self.store.record(ts + 10, 1000)
-        self.store.record(self.now - storage.YEAR - 5, 1000)
-        self.store.record(self.now - storage.YEAR, 1000)
+        self.store.record(storage.retention_cutoff(self.now) - 5, 1000)
+        self.store.record(storage.retention_cutoff(self.now), 1000)
         response = await self.client.get("/api/energy")
         self.assertEqual(response.status_code, 200)
         totals = response.json()

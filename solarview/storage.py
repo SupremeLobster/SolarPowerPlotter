@@ -13,8 +13,17 @@ from .energy import MAX_GAP, integrate
 
 logger = logging.getLogger("uvicorn.error")
 DAY = 24 * 3600
-YEAR = 365 * DAY
+RETENTION_YEARS = 5
 Reading = tuple[int, int]  # Unix timestamp and power in watts
+
+
+def retention_cutoff(now: int) -> int:
+    """Subtract five UTC calendar years, mapping a leap day to February 28."""
+    stamp = dt.datetime.fromtimestamp(now, dt.UTC)
+    year = stamp.year - RETENTION_YEARS
+    if stamp.month == 2 and stamp.day == 29:
+        stamp = stamp.replace(day=28)
+    return int(stamp.replace(year=year).timestamp())
 
 
 class LegacyReader(pickle.Unpickler):
@@ -28,17 +37,18 @@ class LegacyReader(pickle.Unpickler):
 
 
 def legacy_rows(path: Path, now: int) -> Iterator[Reading]:
-    """Yield valid timestamp and watt pairs from the past year in a trusted legacy file."""
+    """Yield valid timestamp and watt pairs from the retention window in a trusted legacy file."""
     if path.is_symlink() or path.stat().st_size > 8 * 1024 * 1024:
         raise ValueError("Invalid legacy file")
     with path.open("rb") as f:
         dates, values, *_ = LegacyReader(f).load()
     if not isinstance(dates, list) or not isinstance(values, list):
         raise ValueError("Invalid legacy records")
+    cutoff = retention_cutoff(now)
     for date, watts in zip(dates, values):
         if type(date) is dt.datetime and type(watts) is int and 0 <= watts < 10**9:
             timestamp = int(date.timestamp())
-            if now - YEAR < timestamp <= now:
+            if cutoff < timestamp <= now:
                 yield timestamp, watts
 
 
@@ -53,7 +63,12 @@ def open_database(path: Path) -> sqlite3.Connection:
     db.execute(
         "CREATE TABLE IF NOT EXISTS readings (ts INTEGER PRIMARY KEY, watts INTEGER NOT NULL)"
     )
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS daily_energy (start INTEGER PRIMARY KEY, "
+        "end INTEGER NOT NULL, kwh REAL NOT NULL, covered INTEGER NOT NULL)"
+    )
     now = int(time.time())
+    cutoff = retention_cutoff(now)
     with db:
         if not db.execute("PRAGMA user_version").fetchone()[0]:
             legacy = path.with_suffix(".pkl")
@@ -65,7 +80,8 @@ def open_database(path: Path) -> sqlite3.Connection:
                 except EOFError, ValueError, TypeError, OverflowError, pickle.UnpicklingError:
                     logger.exception("Could not import legacy readings")
             db.execute("PRAGMA user_version=1")
-        db.execute("DELETE FROM readings WHERE ts <= ?", (now - YEAR,))
+        db.execute("DELETE FROM readings WHERE ts <= ?", (cutoff,))
+        db.execute("DELETE FROM daily_energy WHERE start <= ?", (cutoff + MAX_GAP,))
     return db
 
 
@@ -77,7 +93,6 @@ class Readings:
         self._db = open_database(path)
         self._lock = threading.Lock()
         self._revision = 0
-        self._energy: dict[int, tuple[int, float, int]] = {}
 
     def close(self) -> None:
         """Close the SQLite connection after any in-flight database operation finishes."""
@@ -85,29 +100,37 @@ class Readings:
             self._db.close()
 
     def record(self, timestamp: int, watts: int | None) -> None:
-        """Save watts at a Unix timestamp and expire readings at least a year old.
+        """Save watts at a Unix timestamp and expire readings outside the retention window.
 
         A missing reading runs cleanup only. Advance the cache revision after
         a committed insertion, replacement or deletion.
         """
+        cutoff = retention_cutoff(timestamp)
         with self._lock:
             with self._db:
+                self._db.execute("DELETE FROM daily_energy WHERE start <= ?", (cutoff + MAX_GAP,))
                 removed = self._db.execute(
-                    "DELETE FROM readings WHERE ts <= ?", (timestamp - YEAR,)
+                    "DELETE FROM readings WHERE ts <= ?", (cutoff,)
                 )
                 if watts is not None:
+                    # Include the adjacent day for segments crossing local midnight.
+                    self._db.execute(
+                        "DELETE FROM daily_energy WHERE start BETWEEN ? AND ? AND end > ?",
+                        (timestamp - 2 * DAY, timestamp + MAX_GAP, timestamp - MAX_GAP),
+                    )
                     self._db.execute(
                         "INSERT OR REPLACE INTO readings VALUES (?, ?)", (timestamp, watts)
                     )
             if watts is not None or removed.rowcount:
                 self._revision += 1
-                # A replacement or a new sample just after midnight can alter a cached day.
-                for start in list(self._energy):
-                    end = self._energy[start][0]
-                    if start - MAX_GAP <= timestamp - YEAR or (
-                        watts is not None and start - MAX_GAP <= timestamp < end + MAX_GAP
-                    ):
-                        del self._energy[start]
+
+    def earliest(self, cutoff: int, now: int) -> int:
+        """Skip dates that predate the first retained reading."""
+        with self._lock:
+            row = self._db.execute(
+                "SELECT ts FROM readings WHERE ts > ? ORDER BY ts LIMIT 1", (cutoff,)
+            ).fetchone()
+            return min(now, int(row[0])) if row else now
 
     def snapshot(self) -> tuple[int, Reading | None]:
         """Return a cache revision and its latest reading in one operation."""
@@ -138,14 +161,22 @@ class Readings:
         """Cache complete days only. Read one day at a time to bound memory and lock time."""
         with self._lock:
             cacheable = start - MAX_GAP > cutoff and end + MAX_GAP <= now
-            if cacheable and start in self._energy:
-                _, kwh, covered = self._energy[start]
-                return kwh, covered
+            if cacheable:
+                cached = self._db.execute(
+                    "SELECT kwh, covered FROM daily_energy WHERE start = ? AND end = ?",
+                    (start, end),
+                ).fetchone()
+                if cached:
+                    return cached[0], cached[1]
             rows = self._db.execute(
                 "SELECT ts, watts FROM readings WHERE ts >= ? AND ts < ? ORDER BY ts",
                 (max(cutoff + 1, start - MAX_GAP), min(now + 1, end + MAX_GAP)),
             ).fetchall()
             kwh, covered = integrate(rows, start, end)
             if cacheable:
-                self._energy[start] = (end, kwh, covered)
+                with self._db:
+                    self._db.execute(
+                        "INSERT OR REPLACE INTO daily_energy VALUES (?, ?, ?, ?)",
+                        (start, end, kwh, covered),
+                    )
             return kwh, covered
