@@ -5,6 +5,7 @@ import json
 import threading
 import time
 from collections.abc import Iterator, Sequence
+from itertools import groupby
 from typing import NotRequired, TypedDict
 
 from .energy import EnergyTotal, midnight
@@ -38,14 +39,17 @@ def chart_data(rows: Sequence[Reading], start: int, end: int, live: bool) -> str
     if rows:
         result["average"] = round(sum(v for _, v in rows) / len(rows))
         result["count"] = len(rows)
-        # Keep local extrema and endpoints while limiting the chart payload.
-        step = (len(rows) + 599) // 600
-        samples = {rows[0], rows[-1]}
-        for i in range(0, len(rows), step):
-            group = rows[i : i + step]
-            samples.add(min(group, key=lambda row: row[1]))
-            samples.add(max(group, key=lambda row: row[1]))
-        result["points"] = sorted(samples)
+        # Align buckets to wall time so sliding a range changes only its edges.
+        if len(rows) <= 1200:
+            result["points"] = list(rows)
+        else:
+            width = (end - start + 598) // 599
+            samples = {rows[0], rows[-1]}
+            for _, bucket in groupby(rows, key=lambda row: row[0] // width):
+                group = list(bucket)
+                samples.add(min(group, key=lambda row: row[1]))
+                samples.add(max(group, key=lambda row: row[1]))
+            result["points"] = sorted(samples)
     return json.dumps(result, separators=(",", ":"))
 
 

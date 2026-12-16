@@ -6,6 +6,7 @@ import os
 import re
 import sqlite3
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -39,7 +40,7 @@ async def fetch_data(inverter: httpx.AsyncClient) -> int | None:
 
 
 async def collect_readings(
-    inverter: httpx.AsyncClient, store: Readings, stop: asyncio.Event
+    inverter: httpx.AsyncClient, store: Readings, stop: asyncio.Event, notify: Callable[[], None]
 ) -> None:
     """Poll until shutdown and send readings to SQLite outside the event loop.
 
@@ -54,6 +55,8 @@ async def collect_readings(
         delay = min(delay * 2, 60) if watts is None else POLL_SECONDS
         try:
             await asyncio.to_thread(store.record, int(time.time()), watts)
+            if watts is not None:
+                notify()
         except sqlite3.Error:
             logger.exception("Could not save reading")
         try:

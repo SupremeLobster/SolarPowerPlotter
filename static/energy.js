@@ -124,7 +124,7 @@ export function createEnergy(select) {
     status.hidden = true;
   }
 
-  /** Refresh once a minute while the dashboard polls, independently of chart requests.
+  /** Refresh about once a minute while the dashboard is visible, independently of chart requests.
    * @param {string} date Madrid calendar date.
    * @param {()=>void} lock Clear the dashboard if QTS rejects the session.
    */

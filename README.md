@@ -6,7 +6,15 @@ Solarview 3.0.0 requires a valid QNAP QTS session for every dashboard, chart, AP
 
 Solarview runs FastAPI on Uvicorn with one worker. Start the server with `python SolarPowerPlotterWeb.py` after setting the environment variables in the Compose example. A single process keeps one inverter polling loop and one SQLite writer. Multiple Uvicorn workers would each poll the same inverter.
 
-The collector and QTS session checks use independent asynchronous HTTP clients. Each can wait for a device without blocking other requests. SQLite operations run in worker threads. The browser draws the chart using JSON from `/api/history`, which also provides CSV downloads with `?format=csv`. The collector starts with the FastAPI lifespan and stops before the database closes.
+The collector and QTS session checks use independent asynchronous HTTP clients. Each can wait for a device without blocking other requests. SQLite operations run in worker threads. The browser opens one authenticated Server-Sent Events (SSE) connection to `/api/live` for a rolling range or today. Completed dates and CSV downloads use `/api/history`. The collector starts with the FastAPI lifespan and stops before the database closes.
+
+### Live updates
+
+The collector continues to query the inverter every five seconds when available. It wakes connected dashboards after committing a reading. Each stream begins with a fresh snapshot, followed by changed points, timestamps to remove and updated summary fields. The browser reconnects on transient interruptions and closes the stream when hidden, signed out or switching ranges.
+
+QTS access is checked when the stream opens and every 15 seconds thereafter, even when the inverter is offline. The dashboard clears on session rejection or after 30 seconds without a frame. Completed dates keep their separate QTS check. Energy estimates still refresh about once a minute.
+
+The reverse proxy must forward `text/event-stream` responses promptly. Disable response buffering and caching for `/api/live` and allow an idle timeout of at least 30 seconds. To verify the proxy, open the browser network panel and check that one live request stays open and receives successive events.
 
 ## Energy generated
 
@@ -26,6 +34,7 @@ Daily averages use recorded days in the selected month. The year selector contro
 
 | File | Responsibility |
 | --- | --- |
+| `live.py` | Notify connected dashboards, stream chart changes and revalidate QTS sessions |
 | `inverter.py` | Poll the inverter, parse power readings and retry after outages |
 | `storage.py` | Manage SQLite, import legacy readings and enforce retention |
 | `routes.py` | Validate request parameters and serve the read-only API |

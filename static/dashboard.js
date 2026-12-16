@@ -1,3 +1,4 @@
+import { subscribe } from "./live.js";
 import { createEnergy } from "./energy.js";
 import { t } from "./language.js";
 import { createChart } from "./chart.js";
@@ -25,8 +26,6 @@ const clock = madrid({ timeStyle: "medium" });
 const date = madrid({ dateStyle: "medium" });
 const chart = createChart($("#chart"), { format, clock, tick });
 let hours = 1;
-/** @type {ChartData | null} */
-let data = null;
 /** @type {number | undefined} */
 let timer;
 /** @type {AbortController | null} */
@@ -121,9 +120,7 @@ let signingOut = false;
 /** Cancel pending reads and hide private data before requesting QTS logout. */
 $("#logout").onclick = async function startLogout() {
   signingOut = true;
-  clearTimeout(timer);
-  controller?.abort();
-  controller = null;
+  disconnect();
   const status = document.createElement("p");
   status.setAttribute("role", "status");
   status.textContent = t.loggingOut;
@@ -148,50 +145,63 @@ $("#logout").onclick = async function startLogout() {
   document.body.append(retry);
 };
 
-/** Fetch the active range and discard responses superseded by newer requests. */
-async function refresh() {
-  if (signingOut) return;
+/** Stop the current stream or historical request and its session checks. */
+function disconnect() {
   clearTimeout(timer);
   controller?.abort();
+  controller = null;
+}
+
+/** Stream live ranges and fetch completed calendar days only once. */
+async function refresh() {
+  disconnect();
+  if (signingOut || document.hidden) return;
   const current = (controller = new AbortController());
+  const query = day.value ? "date=" + day.value : "hours=" + hours;
+  $("#download").setAttribute("href", "/api/history?" + query + "&format=csv");
+
+  /** Apply only the current range and retire today's stream when Madrid passes midnight.
+   * @param {ChartData} history
+   */
+  function display(history) {
+    if (current !== controller) return;
+    render(history);
+    void updateEnergy(day.value || history.today, lockDashboard);
+    document.body.hidden = document.hidden;
+    if (day.value && day.value < history.today) {
+      current.abort();
+      timer = setTimeout(checkSession, 15000);
+    }
+  }
+
+  if (!day.value || day.value === day.max) {
+    subscribe(query, current.signal, display, lockDashboard);
+    return;
+  }
   const timeout = setTimeout(() => current.abort(), 10000);
   try {
-    const query = day.value ? "date=" + day.value : "hours=" + hours;
-    $("#download").setAttribute(
-      "href",
-      "/api/history?" + query + "&format=csv",
-    );
     const response = await fetch("/api/history?" + query, {
       signal: current.signal,
       cache: "no-store",
     });
     if (!response.ok) throw Error(String(response.status));
-    /** @type {ChartData} */
     const history = await response.json();
     if (current !== controller) return;
-    data = history;
-    render(history);
-    void updateEnergy(day.value || history.today, lockDashboard);
-    document.body.hidden = document.hidden;
+    display(history);
+    // A date restored after a page reload can precede the first calendar bounds.
+    if (day.value === history.today)
+      subscribe(query, current.signal, display, lockDashboard);
   } catch {
-    if (current !== controller) return;
-    lockDashboard();
+    if (current === controller) lockDashboard();
   } finally {
     clearTimeout(timeout);
-    if (current === controller && !document.hidden)
-      timer =
-        day.value && data && day.value < data.today
-          ? setTimeout(checkSession, 15000)
-          : setTimeout(refresh, 5000);
   }
 }
 
 /** Clear private content and return to login when access cannot be verified. */
 function lockDashboard() {
   if (signingOut) return;
-  clearTimeout(timer);
-  controller?.abort();
-  controller = null;
+  disconnect();
   document.body.replaceChildren();
   location.replace("/login");
 }
@@ -205,13 +215,16 @@ async function checkSession() {
       redirect: "error",
       signal: AbortSignal.timeout(8000),
     });
-    if (!response.ok || (await response.json()).authenticated !== true) {
+    const authenticated =
+      response.ok && (await response.json()).authenticated === true;
+    if (current !== controller) return;
+    if (!authenticated) {
       lockDashboard();
     } else if (current === controller && day.value && !document.hidden) {
       void updateEnergy(day.value, lockDashboard);
     }
   } catch {
-    lockDashboard();
+    if (current === controller) lockDashboard();
   }
   if (current === controller && !document.hidden)
     timer = setTimeout(checkSession, 15000);
@@ -224,8 +237,7 @@ function selectRange(button) {
   if (button) day.value = "";
   for (const other of document.querySelectorAll(".ranges button"))
     other.setAttribute("aria-pressed", String(other === button));
-  data = null;
-  chart.update(data, hours);
+  chart.update(null, hours);
   $("#empty").hidden = false;
   $("#empty").textContent = t.loading;
   refresh();
@@ -267,12 +279,13 @@ if (saved?.hours) {
   );
   selectRange(day.value ? null : (preset ?? $(".ranges button")));
 } else refresh();
-/** Suspend polling in the background and refresh before revealing data. */
+/** Close the stream in the background and refresh before revealing data. */
 document.addEventListener("visibilitychange", () => {
-  clearTimeout(timer);
   if (signingOut) return;
-  if (document.hidden) document.body.hidden = true;
-  else {
+  if (document.hidden) {
+    disconnect();
+    document.body.hidden = true;
+  } else {
     restoreTheme();
     refresh();
   }
@@ -280,6 +293,7 @@ document.addEventListener("visibilitychange", () => {
 
 /** Hide readings before the browser caches the page. */
 window.addEventListener("pagehide", () => {
+  disconnect();
   document.body.hidden = true;
 });
 /** Revalidate a restored page before displaying its readings. */

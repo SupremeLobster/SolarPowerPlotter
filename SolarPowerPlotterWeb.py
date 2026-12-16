@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.base import RequestResponseEndpoint
 
-from solarview import devices, i18n, inverter, qts, routes
+from solarview import devices, i18n, inverter, live, qts, routes
 from solarview.reports import Reports
 from solarview.storage import Readings
 
@@ -49,10 +49,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         app.state.qts = nas
         store = await asyncio.to_thread(Readings, DATA_FILE)
         app.state.reports = Reports(store)
+        feed = live.Feed()
+        app.state.feed = feed
         stop = asyncio.Event()
         try:
             async with asyncio.TaskGroup() as tasks:
-                tasks.create_task(inverter.collect_readings(collector, store, stop))
+                tasks.create_task(inverter.collect_readings(collector, store, stop, feed.notify))
                 try:
                     yield
                 finally:
@@ -131,5 +133,6 @@ if __name__ == "__main__":
         access_log=False,
         server_header=False,
         limit_concurrency=64,
+        timeout_graceful_shutdown=5,
         ws="none",
     )
