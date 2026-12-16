@@ -1,3 +1,4 @@
+import { heatIntensity, heatLimit } from "./heatmap.js";
 import { t } from "./language.js";
 
 /** @typedef {Record<string, import("./energy.js").Total>} Totals */
@@ -85,6 +86,7 @@ export function createInsights(select, amount) {
   /** @type {Totals} */
   let rows = {};
   let selected = "";
+  let limit = 0;
   /** Calculate the financial and carbon estimates without sending rates to the server. */
   function impacts() {
     document.querySelectorAll(".impacts").forEach((panel, index) => {
@@ -161,7 +163,6 @@ export function createInsights(select, amount) {
       heading.append(number);
     }
     map.replaceChildren(heading);
-    const maximum = rows[peak]?.kwh || 1;
     for (let m = 1; m <= 12; m++) {
       const key = y + "-" + String(m).padStart(2, "0");
       const line = document.createElement("div");
@@ -182,8 +183,16 @@ export function createInsights(select, amount) {
           (tile.disabled ? t.none : amount(row));
         tile.setAttribute("aria-label", tile.title);
         if (iso === selected) tile.setAttribute("aria-current", "date");
-        if (!tile.disabled)
-          tile.dataset.level = String(Math.ceil((5 * row.kwh) / maximum));
+        if (!tile.disabled) {
+          if (row.kwh === 0) tile.classList.add("zero");
+          else {
+            tile.classList.add("generated");
+            tile.style.setProperty(
+              "--intensity",
+              heatIntensity(row.kwh, limit) * 100 + "%",
+            );
+          }
+        }
         tile.onclick = () => select(iso);
         line.append(tile);
       }
@@ -197,6 +206,11 @@ export function createInsights(select, amount) {
    * @param {Totals} data @param {string} iso @param {string} today
    */
   return function update(data, iso, today) {
+    if (rows !== data) {
+      limit = heatLimit(data, today);
+      element("heat-scale").hidden = !limit;
+      element("heat-limit").textContent = kwh.format(limit) + " kWh+";
+    }
     rows = data;
     const key = iso.slice(0, 7);
     const days = Object.keys(rows).filter(

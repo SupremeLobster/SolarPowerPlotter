@@ -778,26 +778,17 @@ header .theme {
 #heatmap .tile:disabled {
   cursor: default;
 }
-.tile[data-level] {
+#insights {
+  --heat-low: #ffebc5;
+  --heat-high: #b73708;
+}
+.tile.zero {
+  background: var(--muted);
   border: 0;
 }
-.tile[data-level="0"] {
-  background: var(--border);
-}
-.tile[data-level="1"] {
-  background: #ffe5b5;
-}
-.tile[data-level="2"] {
-  background: #ffc671;
-}
-.tile[data-level="3"] {
-  background: #ff9e38;
-}
-.tile[data-level="4"] {
-  background: #ee6b14;
-}
-.tile[data-level="5"] {
-  background: #c04108;
+.tile.generated {
+  border: 0;
+  background: color-mix(in oklch, var(--heat-low), var(--heat-high) var(--intensity));
 }
 #heatmap .tile:enabled:hover,
 #heatmap .tile[aria-current] {
@@ -806,12 +797,21 @@ header .theme {
 }
 .heat-key {
   justify-content: flex-end;
-  gap: 4px;
+  gap: 8px 16px;
   font-size: 12px;
   margin: 10px 0;
 }
-.heat-key span:nth-child(2) {
-  margin-left: 10px;
+.heat-key > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.heat-ramp {
+  width: clamp(80px, 16vw, 170px);
+  height: 12px;
+  border-radius: 4px;
+  /* The midpoint hint matches the tile gamma curve: 0.5^(1/0.8). */
+  background: linear-gradient(to right in oklch, var(--heat-low), 42.045%, var(--heat-high));
 }
 #insights > .estimate {
   margin-bottom: 16px;

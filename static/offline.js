@@ -26,6 +26,7 @@ export async function prepareShell() {
     "chart.js",
     "energy.js",
     "insights.js",
+    "heatmap.js",
     "live.js",
     "offline.js",
   ].map((name) => new URL(name, base).href);

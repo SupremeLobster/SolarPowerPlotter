@@ -186,10 +186,11 @@
           </div>
           <div class="heat-scroll"><div id="heatmap"></div></div>
           <div class="heat-key">
-            <span class="tile"></span>{{ t.none }}
-            <span>{{ t.less }}</span>
-            {% for n in range(6) %}<span class="tile" data-level="{{ n }}"></span>{% endfor %}
-            <span>{{ t.more }}</span>
+            <span><span class="tile"></span>{{ t.none }}</span>
+            <span><span class="tile zero"></span>0 kWh</span>
+            <span id="heat-scale" hidden>
+              {{ t.less }}<span class="heat-ramp"></span><span id="heat-limit"></span>
+            </span>
           </div>
           <p class="estimate">{{ t.basis }}</p>
         </div>
