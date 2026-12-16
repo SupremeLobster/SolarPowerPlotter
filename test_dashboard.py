@@ -18,7 +18,7 @@ import httpx
 from PIL import Image
 
 import SolarPowerPlotterWeb as solar
-from solarview import devices, i18n, inverter, reports, storage
+from solarview import devices, energy, i18n, inverter, reports, storage
 
 
 class DashboardTests(unittest.IsolatedAsyncioTestCase):
@@ -106,6 +106,29 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
 
         self.store.record(self.now + storage.YEAR, None)
         self.assertEqual(json.loads(charts.recent_chart(1))["points"], [])
+
+    async def test_energy(self) -> None:
+        """Cache completed days, invalidate corrected readings and enforce retention."""
+        start = int(dt.datetime.combine(dt.date.today(), dt.time()).timestamp())
+        ts = start - 90000
+        self.store.record(ts, 1000)
+        self.store.record(ts + 10, 1000)
+        self.store.record(self.now - storage.YEAR - 5, 1000)
+        self.store.record(self.now - storage.YEAR, 1000)
+        response = await self.client.get("/api/energy")
+        self.assertEqual(response.status_code, 200)
+        totals = response.json()
+        iso = dt.date.fromtimestamp(ts).isoformat()
+        for key in (iso, iso[:7], iso[:4]):
+            self.assertEqual(totals[key]["covered"], 10)
+            self.assertAlmostEqual(totals[key]["kwh"], 1000 * 10 / 3600000)
+        self.assertEqual(sum(v["covered"] for k, v in totals.items() if len(k) == 10), 10)
+        with patch.object(storage, "integrate", wraps=energy.integrate) as calculate:
+            await self.client.get("/api/energy")
+            self.assertLessEqual(calculate.call_count, 4)
+        self.store.record(ts, 3000)
+        totals = (await self.client.get("/api/energy")).json()
+        self.assertAlmostEqual(totals[iso]["kwh"], 2000 * 10 / 3600000)
 
     async def test_calendar(self) -> None:
         """Keep historical calendar days separate from the rolling time window."""

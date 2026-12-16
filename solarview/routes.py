@@ -6,6 +6,7 @@ import time
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 
+from .energy import EnergyTotal, midnight
 from .i18n import language
 from .reports import Reports, chart_data, csv_rows
 from .storage import YEAR
@@ -21,9 +22,7 @@ def day_window(day: str) -> tuple[int, int]:
         raise HTTPException(400) from None
     if not dt.date.fromtimestamp(time.time() - YEAR) <= date <= dt.date.today():
         raise HTTPException(400)
-    start = dt.datetime.combine(date, dt.time())
-    end = start + dt.timedelta(days=1)
-    return int(start.timestamp()), int(end.timestamp())
+    return midnight(date), midnight(date + dt.timedelta(days=1))
 
 
 @router.get("/api/history")
@@ -60,3 +59,10 @@ def history(request: Request) -> Response:
         media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
+
+
+@router.get("/api/energy")
+def energy(request: Request) -> dict[str, EnergyTotal]:
+    """Supply daily, monthly and yearly estimates for the dashboard's calendar totals and breakdowns."""
+    reports: Reports = request.app.state.reports
+    return reports.energy(int(time.time()))

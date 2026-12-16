@@ -52,5 +52,15 @@
   "checkError": "No s’ha pogut verificar la sessió del QTS. S’està tornant a provar…",
   "notConfigured": "L’inici de sessió del QTS no està configurat.",
   "description": "Consulta la potència solar en directe i l’historial de producció.",
-  "csv": "Hora (Europe/Madrid),Potència (W)"
+  "csv": "Hora (Europe/Madrid),Potència (W)",
+  "energy": "Energia generada",
+  "day": "Dia",
+  "month": "Mes",
+  "year": "Any",
+  "coverage": "Cobertura",
+  "breakdown": "Desglossament mensual i diari",
+  "estimate": "Estimació a partir de les lectures. S’exclouen els intervals de més de 15 segons. La cobertura indica el percentatge de temps transcorregut amb dades.",
+  "noEnergy": "Sense lectures",
+  "energyError": "No es poden consultar els totals d’energia",
+  "viewDay": "Consulta el dia"
 }

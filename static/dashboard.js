@@ -1,3 +1,4 @@
+import { createEnergy } from "./energy.js";
 import { t } from "./language.js";
 import { createChart } from "./chart.js";
 import "./install.js";
@@ -8,6 +9,11 @@ import "./install.js";
 const $ = (selector) =>
   /** @type {HTMLElement} */ (document.querySelector(selector));
 const day = /** @type {HTMLInputElement} */ ($("#day"));
+const updateEnergy = createEnergy((date) => {
+  day.value = date;
+  selectRange(null);
+  $("#chart").scrollIntoView({ block: "center" });
+});
 const numbers = new Intl.NumberFormat(t.locale);
 /** Format a reading or sample count. @param {number} value */
 const format = (value) => numbers.format(value);
@@ -165,6 +171,7 @@ async function refresh() {
     if (current !== controller) return;
     data = history;
     render(history);
+    void updateEnergy(day.value || history.today, lockDashboard);
     document.body.hidden = document.hidden;
   } catch {
     if (current !== controller) return;
@@ -198,8 +205,11 @@ async function checkSession() {
       redirect: "error",
       signal: AbortSignal.timeout(8000),
     });
-    if (!response.ok || (await response.json()).authenticated !== true)
+    if (!response.ok || (await response.json()).authenticated !== true) {
       lockDashboard();
+    } else if (current === controller && day.value && !document.hidden) {
+      void updateEnergy(day.value, lockDashboard);
+    }
   } catch {
     lockDashboard();
   }

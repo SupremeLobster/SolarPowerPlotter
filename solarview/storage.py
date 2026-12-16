@@ -9,6 +9,8 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
+from .energy import MAX_GAP, integrate
+
 logger = logging.getLogger("uvicorn.error")
 DAY = 24 * 3600
 YEAR = 365 * DAY
@@ -75,6 +77,7 @@ class Readings:
         self._db = open_database(path)
         self._lock = threading.Lock()
         self._revision = 0
+        self._energy: dict[int, tuple[int, float, int]] = {}
 
     def close(self) -> None:
         """Close the SQLite connection after any in-flight database operation finishes."""
@@ -98,6 +101,13 @@ class Readings:
                     )
             if watts is not None or removed.rowcount:
                 self._revision += 1
+                # A replacement or a new sample just after midnight can alter a cached day.
+                for start in list(self._energy):
+                    end = self._energy[start][0]
+                    if start - MAX_GAP <= timestamp - YEAR or (
+                        watts is not None and start - MAX_GAP <= timestamp < end + MAX_GAP
+                    ):
+                        del self._energy[start]
 
     def snapshot(self) -> tuple[int, Reading | None]:
         """Return a cache revision and its latest reading in one operation."""
@@ -123,3 +133,19 @@ class Readings:
                 return []
             end = last[0]
         return self.between(end - hours * 3600 + 1, end + 1)
+
+    def day_total(self, start: int, end: int, cutoff: int, now: int) -> tuple[float, int]:
+        """Cache complete days only. Read one day at a time to bound memory and lock time."""
+        with self._lock:
+            cacheable = start - MAX_GAP > cutoff and end + MAX_GAP <= now
+            if cacheable and start in self._energy:
+                _, kwh, covered = self._energy[start]
+                return kwh, covered
+            rows = self._db.execute(
+                "SELECT ts, watts FROM readings WHERE ts >= ? AND ts < ? ORDER BY ts",
+                (max(cutoff + 1, start - MAX_GAP), min(now + 1, end + MAX_GAP)),
+            ).fetchall()
+            kwh, covered = integrate(rows, start, end)
+            if cacheable:
+                self._energy[start] = (end, kwh, covered)
+            return kwh, covered

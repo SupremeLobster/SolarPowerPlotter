@@ -7,6 +7,7 @@ import time
 from collections.abc import Iterator, Sequence
 from typing import NotRequired, TypedDict
 
+from .energy import EnergyTotal, midnight
 from .i18n import CATALOGS, DEFAULT
 from .storage import YEAR, Reading, Readings
 
@@ -84,3 +85,28 @@ class Reports:
             if last:
                 self._charts[hours] = (key, body)
             return body
+
+    def energy(self, now: int) -> dict[str, EnergyTotal]:
+        """Aggregate retained kWh by ISO day, month and year, counting missing time as uncovered."""
+        cutoff = now - YEAR
+        day = dt.date.fromtimestamp(cutoff)
+        today = dt.date.fromtimestamp(now)
+        totals: dict[str, EnergyTotal] = {}
+        while day <= today:
+            tomorrow = day + dt.timedelta(days=1)
+            start, end = midnight(day), midnight(tomorrow)
+            kwh, covered = self.store.day_total(start, end, cutoff, now)
+            iso = day.isoformat()
+            for key, first in (
+                (iso, day),
+                (iso[:7], day.replace(day=1)),
+                (iso[:4], day.replace(month=1, day=1)),
+            ):
+                if key not in totals:
+                    totals[key] = EnergyTotal(kwh=0.0, covered=0, elapsed=0)
+                period = totals[key]
+                period["kwh"] += kwh
+                period["covered"] += covered
+                period["elapsed"] = min(now, end) - midnight(first)
+            day = tomorrow
+        return totals

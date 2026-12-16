@@ -52,5 +52,15 @@
   "checkError": "Could not check the QTS session. Retrying…",
   "notConfigured": "QTS login is not configured.",
   "description": "Monitor live solar power and explore generation history.",
-  "csv": "Time (Europe/Madrid),Power (W)"
+  "csv": "Time (Europe/Madrid),Power (W)",
+  "energy": "Energy generated",
+  "day": "Day",
+  "month": "Month",
+  "year": "Year",
+  "coverage": "Coverage",
+  "breakdown": "Monthly and daily breakdown",
+  "estimate": "Estimated from readings. Gaps over 15 seconds are excluded. Coverage shows the share of elapsed time recorded.",
+  "noEnergy": "No readings",
+  "energyError": "Energy totals unavailable",
+  "viewDay": "View day"
 }

@@ -53,6 +53,7 @@ class QTSTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get("/?sid=ignored")).headers["location"], "/login")
         for path in (
             "/api/history",
+            "/api/energy",
             "/api/history?format=csv",
             "/auth/qts/status",
             "/docs",

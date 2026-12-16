@@ -501,3 +501,156 @@ header .theme {
     display: none;
   }
 }
+
+.energy {
+  padding-bottom: 20px;
+}
+.energy h2 {
+  font-size: 20px;
+  font-weight: 640;
+}
+.energy h2 svg {
+  color: var(--accent);
+}
+#energy-totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 20px 0;
+}
+.period {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  padding: 18px;
+  background: var(--bg);
+  border-radius: 14px;
+}
+.period b {
+  font-size: 14px;
+}
+.period time {
+  text-align: right;
+  font-size: 13px;
+  color: var(--muted);
+}
+.period strong {
+  grid-column: 1/-1;
+  font-size: clamp(20px, 2.4vw, 28px);
+  letter-spacing: -0.035em;
+  margin: 12px 0;
+}
+.energy progress {
+  grid-column: 1/-1;
+  appearance: none;
+  border: none;
+  border-radius: 6px;
+  height: 5px;
+  width: 100%;
+  background: var(--border);
+  overflow: hidden;
+  color: var(--accent);
+}
+.energy progress::-webkit-progress-bar {
+  background: var(--border);
+}
+.energy progress::-webkit-progress-value {
+  background: var(--accent);
+}
+.energy progress::-moz-progress-bar {
+  background: var(--accent);
+}
+.period small {
+  grid-column: 1/-1;
+  margin-top: 6px;
+}
+.period small,
+.estimate,
+#energy-status {
+  color: var(--muted);
+  font-size: 12px;
+}
+.estimate {
+  margin: 12px 0 0;
+  line-height: 1.5;
+}
+.energy summary {
+  cursor: pointer;
+  padding: 12px 0;
+  font-size: 14px;
+  font-weight: 600;
+  user-select: none;
+  border-top: 1px solid var(--border);
+}
+.energy summary:hover,
+#months button:enabled:hover {
+  color: var(--accent);
+}
+#months summary {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-weight: 500;
+}
+#months summary::before {
+  content: "+";
+  color: var(--muted);
+}
+#months details[open] summary::before {
+  content: "−";
+}
+#months progress {
+  flex: 1;
+  min-width: 0;
+}
+#months button {
+  justify-content: space-between;
+  width: 100%;
+  padding: 0 12px;
+  font-size: 14px;
+  border: 0;
+}
+#months button:nth-child(even) {
+  background: var(--bg);
+}
+#months button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+@media (max-width: 740px) {
+  .energy {
+    padding-bottom: 16px;
+  }
+  .energy h2 {
+    font-size: 19px;
+  }
+  #energy-totals {
+    grid-template-columns: 1fr;
+    gap: 8px;
+    margin: 14px 0;
+  }
+  .period {
+    grid-template-columns: 1fr auto;
+    padding: 12px 14px;
+    gap: 4px;
+  }
+  .period strong {
+    grid-area: 1/2;
+    margin: 0;
+    font-size: 18px;
+  }
+  .period time {
+    grid-area: 2/1;
+    text-align: left;
+    font-size: 12px;
+  }
+  .period small {
+    grid-area: 2/2;
+    text-align: right;
+    margin: 0;
+  }
+  .period progress {
+    margin-top: 5px;
+    height: 3px;
+  }
+}

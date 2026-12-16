@@ -8,6 +8,14 @@ Solarview runs FastAPI on Uvicorn with one worker. Start the server with `python
 
 The collector and QTS session checks use independent asynchronous HTTP clients. Each can wait for a device without blocking other requests. SQLite operations run in worker threads. The browser draws the chart using JSON from `/api/history`, which also provides CSV downloads with `?format=csv`. The collector starts with the FastAPI lifespan and stops before the database closes.
 
+## Energy generated
+
+The day, month and year cards follow the date selected in the chart, defaulting to today in Europe/Madrid. Expand a month to see daily kWh and select a day to inspect its power curve. Current periods run through the latest update. Older periods can be partial because only the last 365 days are retained.
+
+The inverter supplies instantaneous watts. Solarview estimates kWh by integrating consecutive readings up to 15 seconds apart, splitting intervals at local midnight. Coverage measures the fraction of elapsed time covered by those intervals, including observed zero power. A dash means there are no usable intervals. Gaps can lead to underestimates.
+
+The authenticated `/api/energy` endpoint returns totals keyed by calendar day, month and year. The dashboard refreshes these estimates about once a minute while visible. Completed days are cached in memory and rebuilt on first use after a restart. No extra database tables are required.
+
 ## Code map
 
 `SolarPowerPlotterWeb.py` starts the app, connects its components and applies the authentication middleware. The backend modules live in `solarview/`.
@@ -17,6 +25,7 @@ The collector and QTS session checks use independent asynchronous HTTP clients. 
 | `inverter.py` | Poll the inverter, parse power readings and retry after outages |
 | `storage.py` | Manage SQLite, import legacy readings and enforce retention |
 | `routes.py` | Validate request parameters and serve the read-only API |
+| `energy.py` | Integrate watts over time and determine local day boundaries |
 | `reports.py` | Summarize readings, cache charts and stream CSV exports |
 | `qts.py` | Verify NAS sessions and handle login and logout |
 | `devices.py` | Share HTTP client settings, deadlines and response size limits |

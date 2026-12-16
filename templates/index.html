@@ -140,6 +140,31 @@
           </div>
         </div>
       </section>
+      <section class="card energy" aria-labelledby="energy-title">
+        <h2 id="energy-title">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 20h18M5 16v-4m7 4V4m7 12V8" />
+          </svg>
+          {{ t.energy }}
+        </h2>
+        <p id="energy-status" role="status">{{ t.loading }}</p>
+        <div id="energy-totals" hidden>
+          {% for period in ['day', 'month', 'year'] %}
+          <div class="period">
+            <b>{{ t[period] }}</b>
+            <time></time>
+            <strong></strong>
+            <progress max="1"></progress>
+            <small></small>
+          </div>
+          {% endfor %}
+        </div>
+        <details id="energy-history" hidden>
+          <summary>{{ t.breakdown }}</summary>
+          <div id="months"></div>
+        </details>
+        <p class="estimate">{{ t.estimate }}</p>
+      </section>
     </main>
     <footer>
       {{ t.timezone }}
