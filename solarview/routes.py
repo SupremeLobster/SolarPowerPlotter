@@ -10,7 +10,7 @@ from fastapi.responses import Response, StreamingResponse
 from .energy import EnergyTotal, midnight
 from .i18n import language
 from .live import events
-from .reports import Reports, chart_data, csv_rows
+from .reports import Profile, Reports, chart_data, csv_rows
 from .storage import retention_cutoff
 
 router = APIRouter()
@@ -91,3 +91,18 @@ async def live(request: Request, hours: int = 1, date: str | None = None) -> Str
         media_type="text/event-stream",
         headers={"X-Accel-Buffering": "no"},
     )
+
+
+@router.get("/api/compare")
+def compare(request: Request, date: str, reference: str) -> dict[str, Profile]:
+    """Compare two retained dates or one date against its historical calendar month."""
+    reports: Reports = request.app.state.reports
+    day_window(date)
+    selected = dt.date.fromisoformat(date)
+    now = int(time.time())
+    if reference == "average":
+        baseline = reports.month_profile(selected, now)
+    else:
+        day_window(reference)
+        baseline = reports.profile(dt.date.fromisoformat(reference), now)
+    return {"selected": reports.profile(selected, now), "reference": baseline}

@@ -62,6 +62,11 @@
     </header>
     <main>
       <div id="cached" role="status" hidden>{{ t.cached }}</div>
+      <nav class="views">
+        <button id="overview-tab" aria-controls="overview" aria-pressed="true">{{ t.overview }}</button>
+        <button id="analytics-tab" aria-controls="analytics" aria-pressed="false" disabled>{{ t.analytics }}</button>
+      </nav>
+      <div id="overview">
       <section class="hero">
         <h2>
           <svg viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-12h-7Z" /></svg
@@ -200,6 +205,8 @@
         </details>
         <p class="estimate">{{ t.estimate }}</p>
       </section>
+      </div>
+      {% include "analytics.html" %}
     </main>
     <footer>
       {{ t.timezone }}

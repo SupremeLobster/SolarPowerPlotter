@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   charts,
+  savedPair,
+  savePair,
   saveChart,
   cachedEnergy,
   saveEnergy,
@@ -42,4 +44,19 @@ test("summary replacement and sign-out remove readings but preserve preferences"
   assert.deepEqual(charts(), {});
   assert.deepEqual(cachedEnergy(), {});
   assert.equal(storage.get("theme"), "dark");
+});
+
+test("only seven daily comparisons survive and logout removes them", () => {
+  for (let i = 0; i < 8; i++)
+    savePair("date=2026-03-1" + i + "&reference=average", {
+      selected: [i],
+      reference: [null],
+    });
+  assert.equal(savedPair("date=2026-03-10&reference=average"), undefined);
+  assert.deepEqual(
+    savedPair("date=2026-03-17&reference=average").selected,
+    [7],
+  );
+  clearReadings();
+  assert.equal(savedPair("date=2026-03-17&reference=average"), undefined);
 });

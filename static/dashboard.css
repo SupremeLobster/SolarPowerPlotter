@@ -901,3 +901,130 @@ header .theme {
   border-radius: 6px;
   font-size: 14px;
 }
+
+.views {
+  display: flex;
+  gap: 20px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+}
+.views button {
+  width: auto;
+  padding: 0 4px 10px;
+  border: none;
+  border-radius: 0;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+}
+.views button[aria-pressed="true"] {
+  box-shadow: inset 0 -3px var(--accent);
+  color: var(--ink);
+}
+#analytics {
+  --series-0: #df6610;
+  --series-1: #257aca;
+  --series-2: #148467;
+  --series-3: #8b5dc6;
+  --series-4: #be4275;
+  --series-5: #987b15;
+}
+.dark #analytics {
+  --series-0: #ff9a48;
+  --series-1: #66b9ff;
+  --series-2: #39cda3;
+  --series-3: #b89af9;
+  --series-4: #fa81b8;
+  --series-5: #e8c244;
+}
+.rolling {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.rolling > div {
+  padding: clamp(12px, 3vw, 24px);
+  border-radius: 18px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 14px;
+}
+.rolling strong {
+  display: block;
+  margin: 6px 0;
+  font-size: clamp(17px, 3.8vw, 32px);
+  color: var(--ink);
+  letter-spacing: -0.04em;
+}
+#analytics .card {
+  padding-bottom: 20px;
+}
+#analytics h2 {
+  font-size: 20px;
+}
+.curve-controls,
+.plot-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+  font-size: 13px;
+}
+.curve-controls label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  color: var(--muted);
+}
+.curve-controls input,
+.curve-controls select {
+  font: inherit;
+  font-size: 16px;
+  min-width: 0;
+  max-width: 100%;
+  height: 40px;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0 10px;
+}
+#analytics canvas {
+  display: block;
+  height: clamp(210px, 30vh, 320px);
+  margin-top: 16px;
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+.plot-key {
+  margin: 10px 0 18px;
+}
+.plot-key span {
+  border-left: 4px solid;
+  padding-left: 7px;
+}
+#analytics table {
+  width: 100%;
+  font-size: clamp(12px, 2vw, 14px);
+  border-collapse: collapse;
+  text-align: right;
+  margin: 18px 0;
+}
+#analytics :is(th, td) {
+  padding: 10px 3px;
+  border-top: 1px solid var(--border);
+}
+#analytics th {
+  font-weight: 550;
+  color: var(--muted);
+}
+#analytics tr > :first-child {
+  text-align: left;
+}
+@media (max-width: 560px) {
+  .curve-controls label {
+    width: 100%;
+  }
+}

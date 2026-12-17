@@ -55,6 +55,7 @@ class QTSTests(unittest.IsolatedAsyncioTestCase):
             "/api/history",
             "/api/live",
             "/api/energy",
+            "/api/compare",
             "/api/history?format=csv",
             "/auth/qts/status",
             "/docs",

@@ -17,11 +17,11 @@ import "./install.js";
 const $ = (selector) =>
   /** @type {HTMLElement} */ (document.querySelector(selector));
 const day = /** @type {HTMLInputElement} */ ($("#day"));
-const updateEnergy = createEnergy((date) => {
+const energy = createEnergy((date) => {
   day.value = date;
   selectRange(null);
   $("#chart").scrollIntoView({ block: "center" });
-});
+}, lockDashboard);
 const numbers = new Intl.NumberFormat(t.locale);
 /** Format a reading or sample count. @param {number} value */
 const format = (value) => numbers.format(value);
@@ -130,6 +130,7 @@ void prepareShell().catch(() => {});
 /** Cancel pending reads and hide private data before requesting QTS logout. */
 $("#logout").onclick = async function startLogout() {
   signingOut = true;
+  energy.stop();
   clearReadings();
   disconnect();
   const status = document.createElement("p");
@@ -185,7 +186,7 @@ async function refresh(verified = false) {
     $("#language").removeAttribute("disabled");
     saveChart(query, history);
     render(history);
-    void updateEnergy(day.value || history.today, false, lockDashboard);
+    void energy.update(day.value || history.today, false);
     document.body.hidden = document.hidden;
     if (day.value && day.value < history.today) {
       current.abort();
@@ -253,7 +254,7 @@ function showSaved() {
   $("#cached").hidden = false;
   $("#download").hidden = true;
   $("#language").toggleAttribute("disabled", true);
-  void updateEnergy(day.value || today, true, lockDashboard);
+  void energy.update(day.value || today, true);
   document.body.hidden = false;
   timer = setTimeout(checkSession, 15000);
 }
@@ -273,6 +274,7 @@ function lockDashboard() {
   if (signingOut) return;
   signingOut = true;
   disconnect();
+  energy.stop();
   clearReadings();
   document.body.replaceChildren();
   location.replace("/login");
@@ -300,7 +302,7 @@ async function checkSession() {
       offline = false;
       void refresh(true);
     } else {
-      void updateEnergy(day.value, false, lockDashboard);
+      void energy.update(day.value, false);
       timer = setTimeout(checkSession, 15000);
     }
   } catch {

@@ -99,6 +99,46 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(db.execute("SELECT watts FROM readings").fetchall(), [(0,)])
             db.close()
 
+    def test_profile_dst(self) -> None:
+        """Keep local clock slots stable across both Madrid daylight saving transitions."""
+        self.addCleanup(time.tzset)
+        self.enterContext(patch.dict(os.environ, TZ="Europe/Madrid"))
+        time.tzset()
+        report = reports.Reports(self.store)
+        now = energy.midnight(dt.date(2026, 12, 1))
+        spring = dt.date(2026, 3, 29)
+        autumn = dt.date(2026, 10, 25)
+        for date in (spring, autumn):
+            start = energy.midnight(date)
+            self.store.record(start + 7200, 100)
+            self.store.record(start + 10800, 300)
+        march = report.profile(spring, now)
+        october = report.profile(autumn, now)
+        self.assertEqual(march[8:12], [None] * 4)
+        self.assertEqual(march[12], 100)
+        self.assertEqual(october[8], 200)
+
+    async def test_curve_comparison(self) -> None:
+        """Align quarter hours, preserve gaps and give historical dates equal weight."""
+        today = dt.date.today()
+        base = dt.date(today.year - 1, today.month, 1)
+        for day, samples in enumerate([[100, 300], [0], [300, 500, 700]]):
+            start = energy.midnight(base + dt.timedelta(days=day))
+            for i, watts in enumerate(samples):
+                self.store.record(start + i * 5, watts)
+        url = f"/api/compare?date={base}&reference="
+        pair = (await self.client.get(url + str(base + dt.timedelta(days=1)))).json()
+        self.assertEqual(len(pair["selected"]), 96)
+        self.assertEqual(pair["selected"][:2], [200, None])
+        self.assertEqual(pair["reference"][:2], [0, None])
+        average = (await self.client.get(url + "average")).json()
+        self.assertEqual(average["reference"][:2], [250, None])
+        with patch.object(self.store, "quarter_hours", side_effect=AssertionError):
+            self.assertEqual((await self.client.get(url + "average")).json(), average)
+        for invalid in ("bad", "2000-01-01", "2999-01-01"):
+            self.assertEqual((await self.client.get(url + invalid)).status_code, 400)
+        self.assertEqual((await self.client.get("/api/compare?date=x&reference=average")).status_code, 400)
+
     async def test_chart(self) -> None:
         """Check sampling, cache reuse, fresh readings and full-resolution CSV output."""
         self.assertEqual((await self.client.get("/api/history")).json()["points"], [])

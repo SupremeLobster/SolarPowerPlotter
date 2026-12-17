@@ -35,6 +35,16 @@ The heatmap uses one continuous orange scale across all retained years. The dark
 
 The browser applies a gamma of 0.8 to the capped production ratio before mixing colors in OKLCH. The legend shows the current upper bound. Individual day labels retain their measured kWh even above that bound.
 
+## Analytics
+
+Open **Analytics** to compare daily power curves. Choose a starting date and the previous day, the same date last year (28 February for leap day), a custom date or the historical average for that calendar month. Tap, hover or use the arrow keys to inspect each chart.
+
+The QTS-protected `/api/compare` endpoint returns two series of 96 quarter-hour averages in watts. Each series follows Madrid wall time. Missing intervals stay blank and the repeated autumn hour averages both occurrences. The monthly reference weights each observed day equally for each interval, excluding today and the selected date. SQLite groups one day at a time on demand. The server keeps at most 192 completed profiles in memory.
+
+Rolling totals include today and show the number of observed days in each window. Grouped bars show monthly kWh with a dashed average across observed years. Annual curves accumulate recorded monthly totals and leave missing months blank. The annual change compares only matching past dates with observations in both years, skipping leap day. Partial readings can affect all these figures. An absent or zero baseline has no percentage.
+
+Run `node --test test_*.mjs` to check the client calculations and cache limits.
+
 ## Code map
 
 `SolarPowerPlotterWeb.py` starts the app, connects its components and applies the authentication middleware. The backend modules live in `solarview/`.
@@ -107,7 +117,7 @@ Serve the app at the root of a dedicated HTTPS hostname with a certificate trust
 
 ### Offline use
 
-Open the dashboard online once over HTTPS to save its interface and readings in that browser profile. Solarview keeps the latest energy summary, one sampled chart per viewed rolling range and up to seven recently viewed calendar days. Unvisited ranges, CSV exports and language changes require a connection. Browser storage can be evicted or cleared. Run `node --test test_offline.mjs` with Node 22.12+ to check snapshot retention.
+Open the dashboard online once over HTTPS to save its interface and readings in that browser profile. Solarview keeps the latest energy summary, one sampled chart per viewed rolling range and up to seven recently viewed calendar days and seven daily comparisons. Unvisited ranges, CSV exports and language changes require a connection. Browser storage can be evicted or cleared. Run `node --test test_offline.mjs` with Node 22.12+ to check snapshot retention.
 
 Anyone with access to that browser profile can see saved generation data while disconnected, even after the NAS session expires. Use a trusted device. The service worker only falls back to the saved dashboard when navigation fails. Login, QTS responses, live streams and exports are never served from the cache.
 

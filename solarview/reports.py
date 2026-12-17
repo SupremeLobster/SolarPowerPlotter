@@ -1,9 +1,11 @@
 """Build chart summaries and CSV exports from stored readings."""
 
+import calendar
 import datetime as dt
 import json
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Iterator, Sequence
 from itertools import groupby
 from typing import NotRequired, TypedDict
@@ -63,6 +65,18 @@ def csv_rows(rows: Sequence[Reading], lang: str = DEFAULT) -> Iterator[str]:
         )
 
 
+type Profile = list[float | None]
+
+
+def mean_profile(days: Sequence[Profile]) -> Profile:
+    """Give each observed day equal weight at each local quarter hour, preserving gaps."""
+    result: Profile = []
+    for index in range(96):
+        samples = [value for day in days if (value := day[index]) is not None]
+        result.append(round(sum(samples) / len(samples), 2) if samples else None)
+    return result
+
+
 class Reports:
     """Cache the latest JSON chart for each supported time range."""
 
@@ -71,6 +85,42 @@ class Reports:
         self.store = store
         self._charts: dict[int, tuple[tuple[int, bool, dt.date], str]] = {}
         self._chart_lock = threading.Lock()
+
+        self._profiles: OrderedDict[dt.date, Profile] = OrderedDict()
+        self._profile_lock = threading.Lock()
+
+    def profile(self, date: dt.date, now: int) -> Profile:
+        """Align power to Madrid clock time and merge both occurrences of a repeated hour."""
+        start = midnight(date)
+        end = midnight(date + dt.timedelta(days=1))
+        cutoff = retention_cutoff(now)
+        complete = start > cutoff and end <= now
+        with self._profile_lock:
+            if complete and date in self._profiles:
+                self._profiles.move_to_end(date)
+                return self._profiles[date]
+            slots: list[list[float]] = [[] for _ in range(96)]
+            for ts, watts in self.store.quarter_hours(max(start, cutoff + 1), min(now + 1, end)):
+                local = dt.datetime.fromtimestamp(ts)
+                slots[local.hour * 4 + local.minute // 15].append(watts)
+            values: Profile = [round(sum(slot) / len(slot), 2) if slot else None for slot in slots]
+            if complete:
+                self._profiles[date] = values
+                if len(self._profiles) > 192:
+                    self._profiles.popitem(last=False)
+            return values
+
+    def month_profile(self, selected: dt.date, now: int) -> Profile:
+        """Average prior completed dates in the same calendar month across retained years."""
+        first = dt.date.fromtimestamp(self.store.earliest(retention_cutoff(now), now))
+        today = dt.date.fromtimestamp(now)
+        days: list[Profile] = []
+        for year in range(first.year, today.year + 1):
+            for day in range(1, calendar.monthrange(year, selected.month)[1] + 1):
+                date = dt.date(year, selected.month, day)
+                if first <= date < today and date != selected:
+                    days.append(self.profile(date, now))
+        return mean_profile(days)
 
     def recent_chart(self, hours: int) -> str:
         """Reuse a summary until the readings, live status or local date change."""

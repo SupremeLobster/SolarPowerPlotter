@@ -21,6 +21,9 @@ export async function prepareShell() {
     "language.css",
     "solar.svg",
     "dashboard.js",
+    "analytics.js",
+    "plots.js",
+    "periods.js",
     "language.js",
     "install.js",
     "chart.js",
@@ -113,8 +116,33 @@ export function saveEnergy(rows) {
 export function clearReadings() {
   for (const key of [
     energyKey,
+    pairKey,
     datesKey,
     ...presets.map((query) => prefix + query),
   ])
     localStorage.removeItem(key);
+}
+
+/** @typedef {{selected:(number|null)[], reference:(number|null)[]}} Pair */
+const pairKey = prefix + "pairs";
+/** @returns {Record<string,Pair>} */
+function pairs() {
+  return read(pairKey, {});
+}
+/** @param {string} query @returns {Pair | undefined} */
+export function savedPair(query) {
+  return pairs()[query];
+}
+/** Retain the last seven comparisons for offline use.
+ * @param {string} query @param {Pair} data
+ */
+export function savePair(query, data) {
+  const recent = pairs();
+  delete recent[query];
+  save(
+    pairKey,
+    Object.fromEntries(
+      Object.entries({ [query]: data, ...recent }).slice(0, 7),
+    ),
+  );
 }

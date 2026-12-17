@@ -1,3 +1,4 @@
+import { createAnalytics } from "./analytics.js";
 import { cachedEnergy, saveEnergy } from "./offline.js";
 import { compare, createInsights } from "./insights.js";
 import { t } from "./language.js";
@@ -28,8 +29,12 @@ function amount(sum) {
   );
 }
 
-/** Connect the retained calendar to the power chart. @param {(date:string)=>void} select */
-export function createEnergy(select) {
+/** Connect the retained calendar to the power chart.
+ * @param {(date:string)=>void} select
+ * @param {()=>void} lock
+ */
+export function createEnergy(select, lock) {
+  const analytics = createAnalytics(lock);
   const totals = /** @type {HTMLElement} */ (
     document.querySelector("#energy-totals")
   );
@@ -139,7 +144,7 @@ export function createEnergy(select) {
   }
 
   /** Render the complete summary from either source. */
-  function showRows() {
+  function showRows(offline = false) {
     today =
       Object.keys(rows)
         .filter((k) => k.length === 10)
@@ -147,20 +152,21 @@ export function createEnergy(select) {
         .at(-1) ?? selected;
     render();
     breakdown();
+    analytics.update(rows, today, offline);
   }
   /** Refresh about once a minute while the dashboard is visible, independently of chart requests.
    * @param {string} date Madrid calendar date.
    * @param {boolean} offline Use saved totals without a request.
-   * @param {()=>void} lock Clear the dashboard if QTS rejects the session.
    */
-  return async function update(date, offline, lock) {
+  async function update(date, offline) {
     if (offline) {
+      analytics.stop();
       loading?.abort();
       loading = null;
       updated = 0;
       selected = date;
       if (!today) rows = cachedEnergy();
-      if (Object.keys(rows).length) showRows();
+      if (Object.keys(rows).length) showRows(true);
       else {
         totals.hidden = insights.hidden = history.hidden = true;
         status.hidden = false;
@@ -209,5 +215,6 @@ export function createEnergy(select) {
         loading = null;
       }
     }
-  };
+  }
+  return { update, stop: analytics.stop };
 }

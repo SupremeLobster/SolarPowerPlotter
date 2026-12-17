@@ -148,6 +148,14 @@ class Readings:
                 (start, end),
             ).fetchall()
 
+    def quarter_hours(self, start: int, end: int) -> list[tuple[int, float]]:
+        """Average one day's readings by quarter hour, releasing the lock between days."""
+        with self._lock:
+            return self._db.execute(
+                "SELECT (ts / 900) * 900, AVG(watts) FROM readings "
+                "WHERE ts >= ? AND ts < ? GROUP BY ts / 900", (start, end)
+            ).fetchall()
+
     def recent(self, hours: int, end: int | None = None) -> list[Reading]:
         """Read the requested hours through end (Unix seconds), defaulting to the latest sample."""
         if end is None:

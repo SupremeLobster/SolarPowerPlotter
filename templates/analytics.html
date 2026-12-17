@@ -1,0 +1,39 @@
+<div id="analytics" hidden>
+  <div class="rolling">
+    {% for n in [30,365] %}
+    <div>{{ t.rolling.replace('{n}', n|string) }}<strong id="rolling-{{ n }}">—</strong><small id="days-{{ n }}"></small></div>
+    {% endfor %}
+  </div>
+  <section class="card">
+    <h2>{{ t.curves }}</h2>
+    <div class="curve-controls">
+      <label>{{ t.day }}<input type="date" id="curve-day" required /></label>
+      <label>{{ t.compareWith }}
+        <select id="curve-mode">
+          <option value="previous">{{ t.previousDay }}</option>
+          <option value="year">{{ t.previousYear }}</option>
+          <option value="average">{{ t.monthCurve }}</option>
+          <option value="custom">{{ t.customDate }}</option>
+        </select>
+      </label>
+      <label id="custom-day" hidden>{{ t.customDate }}<input type="date" id="curve-other" required /></label>
+    </div>
+    <p id="curve-status" role="status" hidden></p>
+    <div id="power-lines"></div>
+    <p class="estimate">{{ t.curveBasis }}</p>
+  </section>
+  <section class="card">
+    <h2>{{ t.monthlyBars }}</h2>
+    <div id="monthly-bars"></div>
+    <p class="estimate">{{ t.monthBasis }}</p>
+  </section>
+  <section class="card">
+    <h2>{{ t.cumulative }}</h2>
+    <div id="annual-lines"></div>
+    <table>
+      <thead><tr><th>{{ t.year }}</th><th>kWh</th><th>{{ t.yoy }}</th><th>{{ t.paired }}</th></tr></thead>
+      <tbody id="year-table"></tbody>
+    </table>
+    <p class="estimate">{{ t.annualBasis }}</p>
+  </section>
+</div>
