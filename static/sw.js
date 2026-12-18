@@ -22,7 +22,7 @@ worker.addEventListener("activate", (event) => {
 });
 
 /** Only a failed network navigation may fall back to the empty dashboard.
- * An HTTP denial or login redirect always wins. Never intercept API or QTS traffic.
+ * An HTTP denial or login redirect always wins. Never intercept API or authentication traffic.
  */
 worker.addEventListener("fetch", (event) => {
   const request = event.request;

@@ -13,21 +13,14 @@
     <script type="module" src="{{ assets }}/login.js"></script>
   </head>
   <body>
-    {% if logout %}
     <main>
       {% include "language.html" %}
       <img src="/static/icon-192.png?v=2" alt="" />
-      <p role="status">{{ t.loggedOut if logout == 'done' else t.unconfirmed }}</p>
-      <button data-action="{{ 'resume' if logout == 'done' else 'logout' }}">{{ t.login if logout == 'done' else t.retry }}</button>
+      <h1>Solarview</h1>
+      {% if failed or logout %}
+      <p role="status">{{ t.signInFailed if failed else t.loggedOut }}</p>
+      {% endif %}
+      <a href="/auth/oidc/login">{{ t.login }}</a>
     </main>
-    {% else %}
-    <iframe title="{{ t.frame }}" referrerpolicy="no-referrer" hidden></iframe>
-    <main hidden>
-      {% include "language.html" %}
-      <p role="status"></p>
-      <a href="{{ login_url }}" target="_blank" rel="noopener noreferrer">{{ t.newTab }}</a>
-    </main>
-    <noscript><a href="{{ login_url }}">{{ t.open }}</a></noscript>
-    {% endif %}
   </body>
 </html>

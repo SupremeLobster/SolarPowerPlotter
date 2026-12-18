@@ -6,7 +6,7 @@ from collections.abc import AsyncGenerator, Callable
 
 from fastapi import Request
 
-from . import qts
+from . import oidc
 from .reports import ChartData
 
 SESSION_INTERVAL = 15.0
@@ -47,7 +47,7 @@ async def events(request: Request, read: Callable[[], str]) -> AsyncGenerator[st
         # Capture before reading so a commit during the query cannot be lost.
         changed = feed.changed
         if loop.time() >= deadline:
-            denial = await qts.authorize(request)
+            denial = await oidc.authorize(request)
             if denial is not None:
                 event = "expired" if denial.status_code == 401 else "unavailable"
                 yield f"event: {event}\ndata: {{}}\n\n"

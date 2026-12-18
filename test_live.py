@@ -1,4 +1,4 @@
-"""Regression tests for incremental chart delivery and QTS session expiry."""
+"""Regression tests for incremental chart delivery and OIDC session expiry."""
 
 import asyncio
 import json
@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from fastapi import FastAPI, Request, Response
 
-from solarview import live, qts, reports
+from solarview import live, oidc, reports
 
 
 class StreamTests(unittest.IsolatedAsyncioTestCase):
@@ -44,10 +44,10 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         await stream.aclose()
 
     async def test_idle_expiry(self) -> None:
-        """Send a heartbeat during an outage, then close when QTS denies access."""
+        """Send a heartbeat during an outage, then close when OIDC denies access."""
         with (
             patch.object(live, "SESSION_INTERVAL", 0.05),
-            patch.object(qts, "authorize", side_effect=[None, Response(status_code=401)]),
+            patch.object(oidc, "authorize", side_effect=[None, Response(status_code=401)]),
         ):
             stream = live.events(self.request, lambda: reports.chart_data([], 0, 10, False))
             self.assertTrue((await anext(stream)).startswith("data: "))
@@ -57,10 +57,10 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
                 await anext(stream)
 
     async def test_unavailable_session(self) -> None:
-        """Distinguish a QTS outage from confirmed expiry and stop sending readings."""
+        """Distinguish an OIDC outage from confirmed expiry and stop sending readings."""
         with (
             patch.object(live, "SESSION_INTERVAL", 0),
-            patch.object(qts, "authorize", return_value=Response(status_code=503)),
+            patch.object(oidc, "authorize", return_value=Response(status_code=503)),
         ):
             stream = live.events(self.request, lambda: self.fail("unexpected reading"))
             self.assertIn("event: unavailable", await anext(stream))

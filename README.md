@@ -1,18 +1,18 @@
 # Solarview 3.0.0
 
-Solarview 3.0.0 requires a valid QNAP QTS session for every dashboard, chart, API and CSV request. All authenticated NAS users see the same read-only readings. The collector signs in to the inverter separately, even when nobody is viewing Solarview. Use a read-only inverter account and HTTPS if supported.
+Solarview requires a valid OpenID Connect session for every dashboard, chart, API and CSV request. All authorized users see the same read-only readings. The collector signs in to the inverter separately, even when nobody is viewing Solarview. Use a read-only inverter account and HTTPS if supported.
 
 ## Runtime
 
 Solarview runs FastAPI on Uvicorn with one worker. Start the server with `python SolarPowerPlotterWeb.py` after setting the environment variables in the Compose example. A single process keeps one inverter polling loop and one SQLite writer. Multiple Uvicorn workers would each poll the same inverter.
 
-The collector and QTS session checks use independent asynchronous HTTP clients. Each can wait for a device without blocking other requests. SQLite operations run in worker threads. The browser opens one authenticated Server-Sent Events (SSE) connection to `/api/live` for a rolling range or today. Completed dates and CSV downloads use `/api/history`. The collector starts with the FastAPI lifespan and stops before the database closes.
+The collector and OIDC session checks use independent asynchronous HTTP clients. Each can wait for a device without blocking other requests. SQLite operations run in worker threads. The browser opens one authenticated Server-Sent Events (SSE) connection to `/api/live` for a rolling range or today. Completed dates and CSV downloads use `/api/history`. The collector starts with the FastAPI lifespan and stops before the database closes.
 
 ### Live updates
 
 The collector continues to query the inverter every five seconds when available. It wakes connected dashboards after committing a reading. Each stream begins with a fresh snapshot, followed by changed points, timestamps to remove and updated summary fields. The browser reconnects on transient interruptions and closes the stream when hidden, signed out or switching ranges.
 
-QTS access is checked when the stream opens and every 15 seconds thereafter, even when the inverter is offline. After 30 seconds without a frame, the dashboard switches to saved readings and checks the session. Completed dates keep their separate QTS check. Energy estimates still refresh about once a minute.
+OIDC access is checked when the stream opens and every 15 seconds thereafter, even when the inverter is offline. After 30 seconds without a frame, the dashboard switches to saved readings and checks the session. Completed dates keep their separate OIDC check. Energy estimates still refresh about once a minute.
 
 The reverse proxy must forward `text/event-stream` responses promptly. Disable response buffering and caching for `/api/live` and allow an idle timeout of at least 30 seconds. To verify the proxy, open the browser network panel and check that one live request stays open and receives successive events.
 
@@ -39,7 +39,7 @@ The browser applies a gamma of 0.8 to the capped production ratio before mixing 
 
 Open **Analytics** to compare daily power curves. Choose a starting date and the previous day, the same date last year (28 February for leap day), a custom date or the historical average for that calendar month. Tap, hover or use the arrow keys to inspect each chart.
 
-The QTS-protected `/api/compare` endpoint returns two series of 96 quarter-hour averages in watts. Each series follows Madrid wall time. Missing intervals stay blank and the repeated autumn hour averages both occurrences. The monthly reference weights each observed day equally for each interval, excluding today and the selected date. SQLite groups one day at a time on demand. The server keeps at most 192 completed profiles in memory.
+The OIDC-protected `/api/compare` endpoint returns two series of 96 quarter-hour averages in watts. Each series follows Madrid wall time. Missing intervals stay blank and the repeated autumn hour averages both occurrences. The monthly reference weights each observed day equally for each interval, excluding today and the selected date. SQLite groups one day at a time on demand. The server keeps at most 192 completed profiles in memory.
 
 Rolling totals include today and show the number of observed days in each window. Grouped bars show monthly kWh with a dashed average across observed years. Annual curves accumulate recorded monthly totals and leave missing months blank. The annual change compares only matching past dates with observations in both years, skipping leap day. Partial readings can affect all these figures. An absent or zero baseline has no percentage.
 
@@ -51,13 +51,13 @@ Run `node --test test_*.mjs` to check the client calculations and cache limits.
 
 | File | Responsibility |
 | --- | --- |
-| `live.py` | Notify connected dashboards, stream chart changes and revalidate QTS sessions |
+| `live.py` | Notify connected dashboards, stream chart changes and revalidate OIDC sessions |
 | `inverter.py` | Poll the inverter, parse power readings and retry after outages |
 | `storage.py` | Manage SQLite, import legacy readings and enforce retention |
 | `routes.py` | Validate request parameters and serve the read-only API |
 | `energy.py` | Integrate watts over time and determine local day boundaries |
 | `reports.py` | Summarize readings, cache charts and stream CSV exports |
-| `qts.py` | Verify NAS sessions and handle login and logout |
+| `oidc.py` | Verify OIDC sessions and handle login and logout |
 | `devices.py` | Share HTTP client settings, deadlines and response size limits |
 | `i18n.py` | Load translation catalogs and choose the display language |
 
@@ -69,29 +69,34 @@ Choose **System**, **Light** or **Dark** in the dashboard header. System follows
 
 ### Display languages
 
-Use the globe menu on the dashboard or Solarview’s sign-in and logout messages to choose Català or English. Solarview initially follows the browser's preferred supported language and falls back to English. A secure, host-only cookie remembers an explicit choice for one year. QTS controls the language inside its login frame, and the browser controls the native date picker.
+Use the globe menu on the dashboard or Solarview’s sign-in and logout messages to choose Català or English. Solarview initially follows the browser's preferred supported language and falls back to English. A secure, host-only cookie remembers an explicit choice for one year. The identity provider controls the language of its sign-in page, and the browser controls the native date picker.
 
 To add a language, copy `static/locales/en.json` to a new file named with its lowercase primary language code, such as `fr.json`. Translate the values, set `name` to the language's own name and `locale` to a matching regional tag, and preserve `{time}`. Keep the CSV heading to two comma-separated columns. Restart the app after updating the files, rebuilding the image for Docker. The selector discovers catalogs automatically. Run `python -m unittest` to check catalog completeness.
 
 
-## Configure QTS authentication
+## Configure OpenID Connect
 
-1. Serve Solarview at an HTTPS origin such as `https://solar.example.com` through a reverse proxy to the container's port 5000. Use a trusted certificate. Keep the container port private and disable proxy caching.
-2. On the same hostname, route HTTPS port 9443 to QTS system administration. Set `QNAP_URL` to `https://solar.example.com:9443` in the local Compose file. Replace the example hostname in both places. Preserve cookies, including the root-scoped `NAS_SID`. Do not log cookie headers or authentication request bodies.
-3. In [QTS system administration settings](https://docs.qnap.com/operating-system/qts/5.2.x/en-us/configuring-system-administration-settings-F6C72493.html), add the exact Solarview origin to the iframe **Allowed Websites** list. Leave protection enabled for other websites. If the frame is blocked, use **Open QTS in another tab**, sign in, and return to Solarview.
-4. The container must reach the QTS origin over HTTPS. If the public hostname cannot be reached internally, set `QNAP_API_URL` to a separate trusted HTTPS origin for QTS. Set `QNAP_CA_CERT` to the mounted path of a CA bundle if needed. The API endpoint must work without redirects.
+Solarview requires a confidential OIDC client. It works with qts-oidc and other providers that support discovery, RS256 ID tokens, UserInfo, S256 PKCE and HTTP Basic client authentication. The inverter collector still uses its own credentials.
 
-Solarview uses the [Koffan-qts login pattern](https://github.com/SupremeLobster/Koffan-qts/tree/qnap-qts-auth). The NAS handles passwords and MFA. Solarview posts the browser's session ID to QTS at `/cgi-bin/authLogin.cgi` for verification. A missing, invalid or unverifiable session cannot access readings. The QTS cookie must be available to both ports. Only run trusted applications on this hostname. Exposing QTS also exposes NAS administration, so limit network access to trusted devices or a VPN.
+1. Serve Solarview at its own HTTPS origin through a reverse proxy to port 5000. Keep the container port private. Disable proxy caching and exclude callback query strings, cookies and authentication headers from logs.
+2. In the provider, add a confidential web application with ID `solarview`, launcher URL `https://solar.example.com/`, and exact callback `https://solar.example.com/auth/oidc/callback`. Replace the hostname with your public Solarview host. Allow the authorization code grant, query response mode, `openid profile` and only the users who should see the dashboard. All allowed users see the same readings.
+3. Enable refresh tokens and `offline_access` for the example Compose settings. Solarview requests remembered consent without forcing a prompt. To require a new sign-in at access token expiry, set `OIDC_REFRESH` to `"false"`. This setting is independent of offline viewing.
+4. Set `OIDC_ISSUER` exactly as advertised in discovery and `OIDC_BASE_URL` to the public Solarview HTTPS origin. The server must reach the discovery document, token endpoint, JWKS and UserInfo over trusted HTTPS. If needed, mount a CA bundle and set `OIDC_CA_CERT` to its container path. The browser must reach the authorization endpoint.
+5. Supply the generated client secret through `OIDC_CLIENT_SECRET`. Alternatively remove that entry from Compose, mount a read-only secret file readable by UID 10001, and set `OIDC_CLIENT_SECRET_FILE` to its container path.
 
-Use **Log out** in the dashboard header to end the shared QTS session. Solarview verifies revocation before confirming logout. A remembered QTS account may sign in automatically when you explicitly choose **Sign in with QTS** again. Active charts recheck on each refresh and historical views check every 15 seconds. Previously downloaded files remain on the device.
+The [authorization code flow](https://openid.net/specs/openid-connect-core-1_0.html#CodeFlowAuth) uses [PKCE](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.1), single-use state, a nonce and a fixed callback. Solarview verifies the ID token and requires the same subject from UserInfo on sign-in and every protected request. Live streams recheck every 15 seconds. An unavailable provider blocks new readings. A rejected token ends the session.
 
-### Verify on the NAS
+Tokens stay in memory in the single application process. Only opaque handles are sent as secure, HTTP-only host cookies. Sign-in attempts expire after five minutes. Sessions end after 12 hours at most, sooner if the provider refuses access or Solarview restarts. Each in-memory store is capped at 256 entries. **Log out** ends this browser's Solarview session and clears saved readings. The provider and other applications remain signed in, so signing in again may skip the password prompt.
 
-Open a private browser window. Before login, the dashboard should open the QTS sign-in screen and `/api/history` should return 401. Sign in, verify the chart loads and reload without a second prompt. Sign out in QTS and confirm the dashboard returns to login and downloads are denied.
+### Migration from direct QTS
+
+Remove `QNAP_URL`, `QNAP_API_URL` and `QNAP_CA_CERT` from the Solarview container. The old port 9443 proxy and iframe permission are no longer needed by Solarview. Keep the existing data volume and inverter credentials. Install the updated image and reload the app online before testing offline access.
+
+Open a private window. Before login, the dashboard should show the sign-in link and `/api/history` should return 401. Sign in, verify live readings and reload. Revoke the session at qts-oidc and confirm the dashboard returns to login and downloads are denied.
 
 ## Run with Docker Compose
 
-Copy `compose.example.yaml` to `compose.yaml`, set its permissions with `chmod 600 compose.yaml`, and set the QTS origin and enter the inverter URL, username and password in the copy. Keep this file private and out of shared repositories. Anyone with access to the file or container environment can read the password. No separate environment or password file is required.
+Copy `compose.example.yaml` to `compose.yaml`, set its permissions with `chmod 600 compose.yaml`, and enter the issuer, application origin, client ID and inverter settings. Supply `OIDC_CLIENT_SECRET` as a Compose variable in the environment or a private `.env` file next to Compose. In Container Station, supply the variable through the deployment settings or replace the placeholder in the private copy. Keep credentials and local files out of source control.
 
 After the image is published, run `docker compose up -d --pull always` and open the HTTPS dashboard address configured above. To rotate the password, change it on the inverter, update `INVERTER_PASSWORD` in the Compose file, and run `docker compose up -d` again.
 
@@ -110,7 +115,7 @@ The x86-64 build script builds and pushes directly to Docker Hub. Keep the versi
 
 ## Install Solarview on a phone or desktop
 
-Serve the app at the root of a dedicated HTTPS hostname with a certificate trusted by your devices. On a NAS, a reverse proxy can forward that hostname to the container's HTTP port 5000 on the private network. Keep the dashboard private. Installation does not require public internet access. Plain HTTP on a LAN IP address does not support the service worker. For testing, use two HTTPS origins on the same hostname with different ports.
+Serve the app at the root of a dedicated HTTPS hostname with a certificate trusted by your devices. On a NAS, a reverse proxy can forward that hostname to the container's HTTP port 5000 on the private network. Keep the dashboard private. Installation does not require public internet access. Plain HTTP on a LAN IP address does not support the service worker.
 
 - In Chrome or Edge, open the HTTPS dashboard and choose **Install Solarview** below the chart when offered, or use the browser's install menu.
 - On iPhone or iPad, open the HTTPS dashboard in Safari, choose **Share → Add to Home Screen**, enable **Open as Web App** if offered, and tap **Add**.
@@ -119,6 +124,6 @@ Serve the app at the root of a dedicated HTTPS hostname with a certificate trust
 
 Open the dashboard online once over HTTPS to save its interface and readings in that browser profile. Solarview keeps the latest energy summary, one sampled chart per viewed rolling range and up to seven recently viewed calendar days and seven daily comparisons. Unvisited ranges, CSV exports and language changes require a connection. Browser storage can be evicted or cleared. Run `node --test test_offline.mjs` with Node 22.12+ to check snapshot retention.
 
-Anyone with access to that browser profile can see saved generation data while disconnected, even after the NAS session expires. Use a trusted device. The service worker only falls back to the saved dashboard when navigation fails. Login, QTS responses, live streams and exports are never served from the cache.
+Anyone with access to that browser profile can see saved generation data while disconnected, even after the provider session expires. Use a trusted device. The service worker only falls back to the saved dashboard when navigation fails. Login, OIDC responses, live streams and exports are never served from the cache.
 
-Solarview checks QTS when connectivity returns and retries every 15 seconds while the offline dashboard is visible. A rejected session clears saved readings and opens login. A connection failure keeps the app in offline mode. Logging out clears readings locally right away. If disconnected, reconnect and retry logout to revoke the NAS session.
+Solarview checks the OIDC session when connectivity returns and retries every 15 seconds while the offline dashboard is visible. A rejected session clears saved readings and opens login. A connection failure keeps the app in offline mode. Logging out clears readings locally right away. If disconnected, reconnect and retry logout to end the Solarview session.

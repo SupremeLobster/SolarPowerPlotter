@@ -7,9 +7,11 @@ verify_ssl = true
 pillow = "*"
 
 [packages]
+authlib = ">=1.9.12,<2"
 fastapi = "*"
 httpx = "*"
 jinja2 = "*"
+joserfc = ">=1.8,<2"
 uvicorn = "*"
 
 [requires]

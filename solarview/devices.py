@@ -1,4 +1,4 @@
-"""Small bounded HTTP clients for the inverter and QTS."""
+"""Small bounded HTTP clients for the inverter and OIDC."""
 
 import asyncio
 from collections.abc import Mapping
@@ -10,7 +10,7 @@ import httpx
 
 
 class ClientOptions(TypedDict, total=False):
-    """Connection options used by the inverter, QTS and their test transports."""
+    """Connection options used by the inverter, OIDC and their test transports."""
 
     base_url: str
     verify: SSLContext | bool
@@ -31,9 +31,19 @@ def client(**kwargs: Unpack[ClientOptions]) -> httpx.AsyncClient:
     )
 
 
+class StatusError(ValueError):
+    """Report the status without retaining provider response content in the message."""
+
+    def __init__(self, status: int) -> None:
+        """Preserve the HTTP status for authentication decisions."""
+        super().__init__("Unexpected HTTP status")
+        self.status = status
+
+
 class RequestOptions(TypedDict, total=False):
     """Form fields and headers for a single device request."""
 
+    auth: httpx.BasicAuth
     data: dict[str, str]
     headers: Mapping[str, str]
 
@@ -53,10 +63,9 @@ async def read(
     """
     async with asyncio.timeout(5):
         async with client.stream(method, url, **kwargs) as response:
-            if (
-                response.status_code != 200
-                or response.headers.get("content-encoding", "identity") != "identity"
-            ):
+            if response.status_code != 200:
+                raise StatusError(response.status_code)
+            if response.headers.get("content-encoding", "identity") != "identity":
                 raise ValueError("Unexpected device response")
             body = bytearray()
             async for chunk in response.aiter_bytes():

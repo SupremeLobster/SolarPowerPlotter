@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.base import RequestResponseEndpoint
 
-from solarview import devices, i18n, inverter, live, qts, routes
+from solarview import devices, i18n, inverter, live, oidc, routes
 from solarview.reports import Reports
 from solarview.storage import Readings
 
@@ -55,15 +55,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     password = inverter.inverter_password()
     if not user or not password:
         raise RuntimeError("Set INVERTER_USER and INVERTER_PASSWORD for the collector")
-    public = qts.origin(os.environ["QNAP_URL"])
-    api = qts.origin(os.getenv("QNAP_API_URL") or public)
-    app.state.qts_origin = public
-    tls = ssl.create_default_context(cafile=os.getenv("QNAP_CA_CERT") or None)
+    config = oidc.Config.load()
+    tls = ssl.create_default_context(cafile=os.getenv("OIDC_CA_CERT") or None)
     async with (
-        devices.client(base_url=api, verify=tls) as nas,
+        devices.client(verify=tls) as identity,
         devices.client(auth=(user, password)) as collector,
     ):
-        app.state.qts = nas
+        app.state.oidc = oidc.Provider(config, identity)
         store = await asyncio.to_thread(Readings, DATA_FILE)
         app.state.reports = Reports(store)
         feed = live.Feed()
@@ -78,7 +76,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
                     stop.set()
         finally:
             await asyncio.to_thread(store.close)
-            app.state.qts = None
+            app.state.oidc = None
             app.state.reports = None
 
 
@@ -109,22 +107,20 @@ templates.env.globals["assets"] = assets
 files = StaticFiles(directory=BASE / "static")
 app.mount(assets, files, name="assets")
 app.mount("/static", files, name="static")
-qts.protect(app, templates)
+oidc.protect(app, templates)
 app.include_router(routes.router)
 
 
 @app.middleware("http")
 async def protect_dashboard(request: Request, call_next: RequestResponseEndpoint) -> Response:
-    """Check QTS access before dispatch and apply security headers to every response."""
-    response = await qts.authorize(request)
+    """Check OIDC access before dispatch and apply security headers to every response."""
+    response = await oidc.authorize(request)
     if response is None:
         response = await call_next(request)
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; object-src 'none'; base-uri 'none'; "
         "frame-ancestors 'none'; form-action 'none'"
     )
-    if request.url.path == "/login" and app.state.qts_origin:
-        response.headers["Content-Security-Policy"] += "; frame-src " + app.state.qts_origin
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Frame-Options"] = "DENY"

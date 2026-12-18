@@ -7,7 +7,7 @@
  * @param {AbortSignal} signal Cancels the stream when the view changes.
  * @param {(chart:ChartData)=>void} display
  * @param {()=>void} expired Clear local readings after a confirmed rejection.
- * @param {()=>void} interrupted Recheck QTS after an interruption.
+ * @param {()=>void} interrupted Recheck the session after an interruption.
  */
 export function subscribe(query, signal, display, expired, interrupted) {
   const source = new EventSource("/api/live?" + query);

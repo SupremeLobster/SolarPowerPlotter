@@ -127,7 +127,7 @@ let signingOut = false;
 let offline = false;
 let lastInterruption = -Infinity;
 void prepareShell().catch(() => {});
-/** Cancel pending reads and hide private data before requesting QTS logout. */
+/** Cancel pending reads and hide private data before requesting Solarview logout. */
 $("#logout").onclick = async function startLogout() {
   signingOut = true;
   energy.stop();
@@ -138,14 +138,14 @@ $("#logout").onclick = async function startLogout() {
   status.textContent = t.loggingOut;
   document.body.replaceChildren(status);
   try {
-    const response = await fetch("/auth/qts/logout", {
+    const response = await fetch("/auth/logout", {
       method: "POST",
       headers: { "X-Solarview-Action": "logout" },
       redirect: "error",
       signal: AbortSignal.timeout(20000),
     });
-    if (response.ok || response.status === 503) {
-      location.replace("/login");
+    if (response.ok) {
+      location.replace("/login?logout");
       return;
     }
   } catch {}
@@ -259,7 +259,7 @@ function showSaved() {
   timer = setTimeout(checkSession, 15000);
 }
 
-/** EventSource hides HTTP status codes. Ask QTS before retrying a failed stream. */
+/** EventSource hides HTTP status codes. Check the session before retrying a failed stream. */
 function interrupted() {
   showSaved();
   // Let the scheduled check handle repeated failures behind a broken SSE proxy.
@@ -280,13 +280,13 @@ function lockDashboard() {
   location.replace("/login");
 }
 
-/** Verify QTS before leaving offline mode or continuing a completed day. */
+/** Verify the session before leaving offline mode or continuing a completed day. */
 async function checkSession() {
   if (signingOut || document.hidden) return;
   disconnect();
   const current = (controller = new AbortController());
   try {
-    const response = await fetch("/auth/qts/status", {
+    const response = await fetch("/auth/status", {
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.any([current.signal, AbortSignal.timeout(8000)]),

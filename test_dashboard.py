@@ -25,7 +25,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
     """Exercise dashboard requests against an isolated SQLite store."""
 
     def setUp(self) -> None:
-        """Create a temporary database and bypass QTS validation for dashboard tests."""
+        """Create a temporary database and bypass OIDC validation for dashboard tests."""
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "data.sqlite3"
@@ -35,12 +35,11 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(
             patch.object(solar.app.state, "reports", reports.Reports(self.store), create=True)
         )
-        self.enterContext(patch.object(solar.app.state, "qts", None, create=True))
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=solar.app), base_url="https://solar.example.org"
         )
         self.addAsyncCleanup(self.client.aclose)
-        validation = patch("solarview.qts.validate", return_value=200)
+        validation = patch("solarview.oidc.authorize", return_value=None)
         validation.start()
         self.addCleanup(validation.stop)
 
@@ -329,7 +328,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("javascript", response.headers["content-type"])
 
     async def test_lifespan(self) -> None:
-        """Confirm shutdown closes the NAS client and finishes the pending database write."""
+        """Confirm shutdown closes the OIDC client and finishes the pending database write."""
         collected = asyncio.Event()
 
         async def sample(client: httpx.AsyncClient) -> int:
@@ -341,7 +340,10 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.dict(
                 os.environ,
-                QNAP_URL="https://solar.example.org:9443",
+                OIDC_BASE_URL="https://solar.example.org",
+                OIDC_ISSUER="https://auth.example.org",
+                OIDC_CLIENT_ID="solarview",
+                OIDC_CLIENT_SECRET="test-only",
                 INVERTER_USER="collector",
                 INVERTER_PASSWORD="test-only",
             ),
@@ -350,8 +352,8 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         ):
             async with solar.lifespan(solar.app):
                 await asyncio.wait_for(collected.wait(), 1)
-                nas = solar.app.state.qts
-            self.assertTrue(nas.is_closed)
+                provider = solar.app.state.oidc.client
+            self.assertTrue(provider.is_closed)
             self.assertEqual(self.store.recent(1)[0][1], 888)
 
 
