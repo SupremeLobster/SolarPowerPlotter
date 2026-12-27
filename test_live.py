@@ -28,6 +28,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             """Build a snapshot using the same serializer as the HTTP API."""
             return reports.chart_data(rows, 0, 10, True)
 
+        self.enterContext(patch.object(oidc, "authorize", return_value=None))
         stream = live.events(self.request, snapshot)
         first = json.loads((await anext(stream)).removeprefix("data: "))
         self.assertNotIn("remove", first)
@@ -47,7 +48,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         """Send a heartbeat during an outage, then close when OIDC denies access."""
         with (
             patch.object(live, "SESSION_INTERVAL", 0.05),
-            patch.object(oidc, "authorize", side_effect=[None, Response(status_code=401)]),
+            patch.object(oidc, "authorize", side_effect=[None, None, Response(status_code=401)]),
         ):
             stream = live.events(self.request, lambda: reports.chart_data([], 0, 10, False))
             self.assertTrue((await anext(stream)).startswith("data: "))

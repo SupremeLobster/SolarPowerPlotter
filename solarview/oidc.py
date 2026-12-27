@@ -1,5 +1,6 @@
 """Confidential OIDC client with one-use login challenges and independent server-side sessions."""
 
+import asyncio
 import json
 import os
 import re
@@ -18,16 +19,16 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from joserfc import jwt
-from joserfc.errors import JoseError
+from joserfc.errors import InvalidKeyIdError, JoseError
 from joserfc.jwk import KeySet
 
-from . import devices
+from . import backchannel, devices
 
 SESSION_SECONDS = 12 * 60 * 60
 SESSION = "__Host-solarview-session"
 FLOW = "__Host-solarview-flow"
 CALLBACK = "/auth/oidc/callback"
-PUBLIC = {"/login", "/sw.js", "/auth/oidc/login", CALLBACK, "/auth/logout"}
+PUBLIC = {"/login", "/sw.js", "/auth/oidc/login", CALLBACK, "/auth/logout", backchannel.PATH}
 FAILURES = (httpx.HTTPError, OSError, ValueError, TypeError, KeyError, JoseError, OverflowError)
 
 
@@ -90,6 +91,7 @@ class Session:
     """Keep only the verified identity and a fixed Solarview expiry after sign-in."""
 
     subject: str
+    sid: str | None = None
     deadline: float = field(default_factory=lambda: time.monotonic() + SESSION_SECONDS)
 
 
@@ -124,6 +126,11 @@ class Provider:
         self.sessions: dict[str, Session] = {}
         self.flows: dict[str, Challenge] = {}
         self.endpoints: dict[str, str] = {}
+        self.keys: KeySet | None = None
+        self.key_time = -float("inf")
+        self.key_retry = 0.0
+        self.key_lock = asyncio.Lock()
+        self.seen: dict[str, backchannel.Logout] = {}
 
     async def document(self, url: str, **options: Unpack[devices.RequestOptions]) -> dict[str, Any]:
         """Read a size-limited provider response without following redirects."""
@@ -135,8 +142,8 @@ class Provider:
             raise TypeError("Invalid OIDC response")
         return data
 
-    async def begin(self) -> RedirectResponse:
-        """Discover the configured issuer and redirect with fresh state, nonce and S256 PKCE."""
+    async def discover(self) -> None:
+        """Load endpoint addresses only from the configured issuer."""
         cfg = self.config
         if not self.endpoints:
             metadata = await self.document(
@@ -153,6 +160,11 @@ class Provider:
                     "userinfo_endpoint",
                 )
             }
+
+    async def begin(self) -> RedirectResponse:
+        """Redirect with fresh state, nonce and S256 PKCE."""
+        await self.discover()
+        cfg = self.config
         flow = Challenge()
         url = prepare_grant_uri(
             self.endpoints["authorization_endpoint"],
@@ -176,11 +188,36 @@ class Provider:
         )
         return response
 
-    async def identity(self, token: dict[str, Any], nonce: str) -> str:
-        """Verify the provider's RSA signature and authorization-code ID token claims."""
-        jwks = await self.document(self.endpoints["jwks_uri"])
-        keys = KeySet.import_key_set({"keys": jwks["keys"]})
-        signed = jwt.decode(required(token, "id_token"), keys, algorithms=["RS256"])
+    async def signing_keys(self, max_age: int) -> KeySet:
+        """Coalesce key downloads and throttle refreshes caused by unknown signing keys."""
+        async with self.key_lock:
+            if self.keys is None or time.monotonic() - self.key_time >= max_age:
+                if time.monotonic() < self.key_retry:
+                    raise OSError("Signing keys temporarily unavailable")
+                try:
+                    await self.discover()
+                    jwks = await self.document(self.endpoints["jwks_uri"])
+                    self.keys = KeySet.import_key_set({"keys": jwks["keys"]})
+                except FAILURES as exc:
+                    self.key_retry = time.monotonic() + 5
+                    raise OSError("Signing keys temporarily unavailable") from exc
+                self.key_time = time.monotonic()
+            return self.keys
+
+    async def verify(self, token: str) -> jwt.Token:
+        """Accept only provider-signed RS256 tokens, allowing for signing key rotation."""
+        keys = await self.signing_keys(300)
+        try:
+            return jwt.decode(token, keys, algorithms=["RS256"])
+        except InvalidKeyIdError:
+            updated = await self.signing_keys(10)
+            if updated is keys:
+                raise
+            return jwt.decode(token, updated, algorithms=["RS256"])
+
+    async def identity(self, token: dict[str, Any], nonce: str) -> Session:
+        """Bind the local session to the subject and optional provider session ID."""
+        signed = await self.verify(required(token, "id_token"))
         cfg = self.config
         claims = CodeIDToken(
             signed.claims,
@@ -191,7 +228,11 @@ class Provider:
         claims.validate()
         if claims["aud"] not in (cfg.client_id, [cfg.client_id]):
             raise ValueError("Unexpected audience")
-        return required(claims, "sub")
+        if "events" in claims:
+            raise ValueError("Expected an ID token")
+        return Session(
+            required(claims, "sub"), required(claims, "sid") if "sid" in claims else None
+        )
 
     async def matches(self, subject: str, access: str) -> bool:
         """Require the same subject from UserInfo as the verified ID token."""
@@ -215,6 +256,7 @@ class Provider:
             or params.get("iss", self.config.issuer) != self.config.issuer
         ):
             raise ValueError("Invalid login response")
+        started = time.monotonic()
         token = await self.document(
             self.endpoints["token_endpoint"],
             auth=httpx.BasicAuth(self.config.client_id, self.config.secret),
@@ -230,20 +272,44 @@ class Provider:
             or int(token.get("expires_in", 1)) <= 0
         ):
             raise ValueError("Invalid bearer token")
-        subject = await self.identity(token, flow.nonce)
-        if not await self.matches(subject, required(token, "access_token")):
+        session = await self.identity(token, flow.nonce)
+        if not await self.matches(session.subject, required(token, "access_token")):
             raise ValueError("Subject mismatch")
+        # A logout may have arrived while the code exchange or UserInfo was in flight.
+        if any(
+            event.received >= started and event.matches(session.sid, session.subject)
+            for event in self.seen.values()
+        ):
+            raise ValueError("Session already revoked")
         self.sessions.pop(request.cookies.get(SESSION, ""), None)
         response = RedirectResponse("/", 303)
         response.set_cookie(
             SESSION,
-            remember(self.sessions, Session(subject)),
+            remember(self.sessions, session),
             secure=True,
             httponly=True,
             samesite="lax",
             max_age=SESSION_SECONDS,
         )
         return response
+
+    def revoke(self, event: backchannel.Logout) -> bool:
+        """Apply each notification once. A session-specific event never falls back to subject."""
+        now = time.time()
+        self.seen = {key: prior for key, prior in self.seen.items() if prior.until > now}
+        if event.jti in self.seen:
+            return False
+        if len(self.seen) >= 1024:
+            raise OverflowError("Logout replay cache full")
+        self.seen[event.jti] = event
+        matches = [
+            handle
+            for handle, session in self.sessions.items()
+            if event.matches(session.sid, session.subject)
+        ]
+        for handle in matches:
+            del self.sessions[handle]
+        return bool(matches)
 
     def active(self, handle: str) -> bool:
         """Check the local deadline without contacting the identity provider."""
@@ -301,6 +367,21 @@ def protect(app: FastAPI, templates: Jinja2Templates) -> None:
             response = RedirectResponse("/login?failed", 303)
         response.delete_cookie(FLOW, secure=True, httponly=True)
         return response
+
+    @app.post(backchannel.PATH)
+    async def backchannel_logout(request: Request) -> Response:
+        """Authenticate the notification itself and wake streams after server-side logout."""
+        provider: Provider = request.app.state.oidc
+        try:
+            signed = await provider.verify(await backchannel.read_token(request))
+            event = backchannel.validate(signed, provider.config.issuer, provider.config.client_id)
+            if provider.revoke(event):
+                request.app.state.feed.notify()
+        except (httpx.HTTPError, OSError, OverflowError):
+            return Response(status_code=503)
+        except FAILURES:
+            return Response(status_code=400)
+        return Response(status_code=200)
 
     @app.post("/auth/logout")
     async def logout(request: Request) -> Response:

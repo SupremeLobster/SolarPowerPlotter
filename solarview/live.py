@@ -40,23 +40,23 @@ def chart_event(read: Callable[[], str], previous: dict[int, int] | None) -> tup
 async def events(request: Request, read: Callable[[], str]) -> AsyncGenerator[str]:
     """Refresh after commits and revalidate the session even when the inverter is offline."""
     feed: Feed = request.app.state.feed
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + SESSION_INTERVAL
     previous = None
     while True:
-        # Capture before reading so a commit during the query cannot be lost.
+        # Revocations also notify the feed. Authorization is a local dictionary lookup.
         changed = feed.changed
-        if loop.time() >= deadline:
-            denial = await oidc.authorize(request)
-            if denial is not None:
-                event = "expired" if denial.status_code == 401 else "unavailable"
-                yield f"event: {event}\ndata: {{}}\n\n"
-                return
-            deadline = loop.time() + SESSION_INTERVAL
-        frame, previous = await asyncio.to_thread(chart_event, read, previous)
+        denial = await oidc.authorize(request)
+        if denial is not None:
+            event = "expired" if denial.status_code == 401 else "unavailable"
+            yield f"event: {event}\ndata: {{}}\n\n"
+            return
+        frame, points = await asyncio.to_thread(chart_event, read, previous)
+        if changed.is_set():
+            # Discard work completed concurrently with a logout or a newer reading.
+            continue
+        previous = points
         yield frame
         try:
-            await asyncio.wait_for(changed.wait(), max(0, deadline - loop.time()))
+            await asyncio.wait_for(changed.wait(), SESSION_INTERVAL)
         except TimeoutError:
             # The next frame is also a heartbeat and updates the offline indicator.
             pass

@@ -1,5 +1,6 @@
 """OIDC browser flows against a simulated provider with real signed ID tokens."""
 
+import asyncio
 import base64
 import hashlib
 import os
@@ -9,11 +10,12 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+from fastapi import Request
 from joserfc import jwt
 from joserfc.jwk import RSAKey
 
 import SolarPowerPlotterWeb as solar
-from solarview import devices, oidc
+from solarview import backchannel, devices, live, oidc, reports
 
 ISSUER = "https://auth.example.org"
 BASE = "https://solar.example.org"
@@ -42,6 +44,7 @@ class OIDCTests(unittest.IsolatedAsyncioTestCase):
         cfg = oidc.Config(ISSUER, BASE, "solarview", "test-only")
         self.provider = oidc.Provider(cfg, self.transport)
         self.enterContext(patch.object(solar.app.state, "oidc", self.provider, create=True))
+        self.enterContext(patch.object(solar.app.state, "feed", live.Feed(), create=True))
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=solar.app), base_url=BASE)
         self.addAsyncCleanup(self.client.aclose)
 
@@ -190,7 +193,7 @@ class OIDCTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls.count("/userinfo"), 1)
         self.calls.clear()
         session = self.provider.sessions[key]
-        self.assertEqual(set(vars(session)), {"subject", "deadline"})
+        self.assertEqual(set(vars(session)), {"subject", "sid", "deadline"})
         deadline = session.deadline
         for status in (401, 503):
             self.status = status
@@ -251,3 +254,133 @@ class OIDCTests(unittest.IsolatedAsyncioTestCase):
             with patch.dict(self.metadata, {name: "http://example.org"}):
                 result = await self.client.get("/auth/oidc/login")
                 self.assertEqual(result.headers["location"], "/login?failed")
+
+    def notification(self, **overrides: object) -> str:
+        """Sign a session-specific test notification with optional claim overrides."""
+        now = int(time.time())
+        claims = {
+            "iss": ISSUER,
+            "aud": "solarview",
+            "iat": now,
+            "exp": now + 120,
+            "events": {backchannel.EVENT: {}},
+            "jti": "notice-1",
+            "sid": "device-a",
+            **overrides,
+        }
+        return jwt.encode({"alg": "RS256", "kid": "signing", "typ": "logout+jwt"}, claims, self.key)
+
+    async def deliver(self, token: str) -> httpx.Response:
+        """Send a form POST without the dashboard browser's cookie."""
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=solar.app), base_url=BASE
+        ) as sender:
+            return await sender.post(
+                backchannel.PATH, data={"logout_token": token, "extra": "ignored"}
+            )
+
+    async def test_device_logout(self) -> None:
+        """A verified sid revokes just that device and promptly closes its existing SSE stream."""
+        self.claims = {"sid": "device-a"}
+        handle = await self.login()
+        self.assertEqual(self.provider.sessions[handle].sid, "device-a")
+        other = oidc.remember(self.provider.sessions, oidc.Session("alice", "device-b"))
+        request = Request(
+            {
+                "type": "http",
+                "app": solar.app,
+                "path": "/api/live",
+                "headers": [(b"cookie", f"{oidc.SESSION}={handle}".encode())],
+            }
+        )
+        stream = live.events(request, lambda: reports.chart_data([], 0, 10, False))
+        self.assertTrue((await anext(stream)).startswith("data:"))
+        token = self.notification(sub="alice")
+        self.assertEqual((await self.deliver(token)).status_code, 200)
+        self.assertIn("event: expired", await asyncio.wait_for(anext(stream), 1))
+        await stream.aclose()
+        self.assertEqual((await self.client.get("/api/history")).status_code, 401)
+        self.assertTrue(self.provider.active(other))
+        self.assertEqual((await self.deliver(token)).status_code, 200)
+        self.assertEqual(self.calls.count("/jwks"), 1)
+
+    async def test_logout_during_sign_in(self) -> None:
+        """A callback cannot restore a session revoked while UserInfo was in flight."""
+        self.claims = {"sid": "device-a"}
+        url = await self.begin()
+
+        async def revoke_during_check(subject: str, access: str) -> bool:
+            """Deliver a real signed event at the final network boundary of sign-in."""
+            self.assertEqual((await self.deliver(self.notification())).status_code, 200)
+            return True
+
+        with patch.object(self.provider, "matches", revoke_during_check):
+            self.assertEqual((await self.client.get(url)).headers["location"], "/login?failed")
+        self.assertFalse(self.provider.sessions)
+
+    async def test_logout_scope(self) -> None:
+        """Honor sid alone, require both selectors when present and never broaden a mismatch."""
+        self.claims = {"sid": "device-a"}
+        handle = await self.login()
+        for i, overrides in enumerate([{"sub": "bob"}, {"sid": "unknown", "sub": "alice"}]):
+            result = await self.deliver(self.notification(jti=str(i), **overrides))
+            self.assertEqual(result.status_code, 200)
+            self.assertTrue(self.provider.active(handle))
+        self.assertEqual((await self.deliver(self.notification())).status_code, 200)
+        self.assertFalse(self.provider.active(handle))
+
+    async def test_subject_logout(self) -> None:
+        """An issuer-wide subject logout includes sessions without sid and is idempotent."""
+        handle = await self.login()
+        second = oidc.remember(self.provider.sessions, oidc.Session("alice", "device-b"))
+        other = oidc.remember(self.provider.sessions, oidc.Session("bob", "device-c"))
+        now = int(time.time())
+        token = jwt.encode(
+            {"alg": "RS256", "kid": "signing"},
+            {
+                "iss": ISSUER,
+                "aud": ["solarview"],
+                "iat": now,
+                "exp": now + 120,
+                "jti": "subject",
+                "events": {backchannel.EVENT: {}},
+                "sub": "alice",
+            },
+            KEY,
+        )
+        self.assertEqual((await self.deliver(token)).status_code, 200)
+        self.assertFalse(self.provider.active(handle))
+        self.assertFalse(self.provider.active(second))
+        self.assertTrue(self.provider.active(other))
+        fresh = await self.login()
+        self.assertEqual((await self.deliver(token)).status_code, 200)
+        self.assertTrue(self.provider.active(fresh))
+
+    async def test_reject_logout(self) -> None:
+        """Reject forged or malformed deliveries and keep the authenticated browser intact."""
+        self.claims = {"sid": "device-a"}
+        handle = await self.login()
+        now = int(time.time())
+        for claims in [
+            {"iss": "https://other.example.org"},
+            {"aud": "koffan"},
+            {"iat": now + 60},
+            {"exp": now - 1},
+            {"iat": now - 600},
+            {"nonce": "not-allowed"},
+            {"events": {}},
+            {"events": {backchannel.EVENT: True}},
+            {"sid": ""},
+            {"sid": None},
+            {"jti": ""},
+            {"sub": 42},
+            {"events": "invalid"},
+        ]:
+            with self.subTest(claims=claims):
+                self.assertEqual((await self.deliver(self.notification(**claims))).status_code, 400)
+        self.key = RSAKey.generate_key(2048, parameters={"kid": "signing"})
+        self.assertEqual((await self.deliver(self.notification())).status_code, 400)
+        self.assertEqual((await self.client.post(backchannel.PATH, json={})).status_code, 400)
+        self.assertEqual((await self.deliver("a" * 17000)).status_code, 400)
+        self.assertEqual((await self.client.get(backchannel.PATH)).status_code, 405)
+        self.assertTrue(self.provider.active(handle))

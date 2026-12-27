@@ -12,7 +12,7 @@ The collector and OIDC sign-in flow use independent asynchronous HTTP clients. E
 
 The collector continues to query the inverter every five seconds when available. It wakes connected dashboards after committing a reading. Each stream begins with a fresh snapshot, followed by changed points, timestamps to remove and updated summary fields. The browser reconnects on transient interruptions and closes the stream when hidden, signed out or switching ranges.
 
-The local Solarview session is checked when the stream opens and every 15 seconds thereafter, even when the inverter is offline. After 30 seconds without a frame, the dashboard switches to saved readings and checks the session. Completed dates keep their separate local session check. Energy estimates still refresh about once a minute.
+The live stream checks the local Solarview session before each update and at least every 15 seconds when idle. A back-channel revocation wakes connected streams immediately. After 30 seconds without a frame, the dashboard switches to saved readings and checks the session. Completed dates keep their separate local session check. Energy estimates still refresh about once a minute.
 
 The reverse proxy must forward `text/event-stream` responses promptly. Disable response buffering and caching for `/api/live` and allow an idle timeout of at least 30 seconds. To verify the proxy, open the browser network panel and check that one live request stays open and receives successive events.
 
@@ -58,6 +58,7 @@ Run `node --test test_*.mjs` to check the client calculations and cache limits.
 | `energy.py` | Integrate watts over time and determine local day boundaries |
 | `reports.py` | Summarize readings, cache charts and stream CSV exports |
 | `oidc.py` | Verify OIDC sign-in and manage local sessions |
+| `backchannel.py` | Parse and validate signed logout notifications |
 | `devices.py` | Share HTTP client settings, deadlines and response size limits |
 | `i18n.py` | Load translation catalogs and choose the display language |
 
@@ -86,15 +87,23 @@ Solarview requires a confidential OIDC client. It works with qts-oidc and other 
 
 The [authorization code flow](https://openid.net/specs/openid-connect-core-1_0.html#CodeFlowAuth) uses [PKCE](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.1), single-use state, a nonce and a fixed callback. Solarview verifies the ID token and checks that UserInfo returns the same subject during sign-in. It then discards the provider tokens. Only an opaque handle is sent to the browser as a secure, HTTP-only host cookie.
 
-Solarview keeps the verified subject and a fixed 12-hour deadline in server memory. Requests, downloads, live streams and online reconnection check this local session. Provider session expiry, provider logout, token expiry and provider outages leave existing sessions active. New sign-ins require the provider. Removing a user's provider access blocks future logins but does not immediately revoke existing sessions. Restart Solarview to invalidate all sessions immediately.
+Solarview stores the verified subject, the optional provider session ID and a fixed 12-hour deadline in memory. Requests, downloads, live streams and online reconnection check this local session. Provider token expiry and provider outages leave existing sessions active. New sign-ins require the provider. Restart Solarview to invalidate all sessions immediately.
 
-Sign-in attempts expire after five minutes. Each in-memory store holds at most 256 entries and evicts the oldest when full. **Log out** ends this browser's Solarview session and clears saved readings. The provider and other applications remain signed in, so signing in again may skip the password prompt.
+Sign-in attempts expire after five minutes. The session and sign-in stores each hold up to 256 entries. **Log out** ends this browser's Solarview session and clears saved readings. The provider and other applications remain signed in, so signing in again may skip the password prompt.
+
+### Back-channel logout
+
+Register `https://solar.example.com/auth/oidc/backchannel-logout` with your own hostname in the provider's **Back-channel logout URI** field. In qts-oidc file mode the setting is `backchannel`. Keep the sign-in callback unchanged. Enable session-specific logout so the provider supplies `sid` in ID tokens. Sign in again after registering. The provider must be able to POST directly over trusted HTTPS without a browser login challenge or redirects. Keep request bodies out of logs.
+
+Solarview implements [OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html). The endpoint authenticates the signed logout token independently of cookies. A session ID revokes matching sessions only. If the provider sends both session ID and subject, both must match. A subject alone revokes all Solarview sessions for that identity. Duplicate deliveries are acknowledged without applying the logout again. The replay cache holds up to 1,024 IDs for at most five minutes.
+
+Provider logout and revocation take effect when the signed notification arrives. **Provider policy matters.** qts-oidc can also send this event when a NAS binding times out. The standard event has no required reason field. To preserve Solarview sessions across natural expiry, configure or modify the provider to send logout events only for the intended revocations. Offline browsers retain cached readings until they reconnect and discover the revocation.
 
 ### Migration from direct QTS
 
 Remove `QNAP_URL`, `QNAP_API_URL` and `QNAP_CA_CERT` from the Solarview container. The old port 9443 proxy and iframe permission are no longer needed by Solarview. Keep the existing data volume and inverter credentials. Install the updated image and reload the app online before testing offline access.
 
-Open a private window. Before login, the dashboard should show the sign-in link and `/api/history` should return 401. Sign in, verify live readings and reload. Sign out at qts-oidc and verify that Solarview still works. Then log out in Solarview and confirm that downloads are denied.
+Open a private window. Before login, the dashboard should show the sign-in link and `/api/history` should return 401. Sign in, verify live readings and reload. With back-channel logout registered, end the device session at qts-oidc. Verify that Solarview returns to sign-in and refuses downloads while a different device session stays active.
 
 ## Run with Docker Compose
 
