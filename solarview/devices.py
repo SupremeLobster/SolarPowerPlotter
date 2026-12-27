@@ -31,15 +31,6 @@ def client(**kwargs: Unpack[ClientOptions]) -> httpx.AsyncClient:
     )
 
 
-class StatusError(ValueError):
-    """Report the status without retaining provider response content in the message."""
-
-    def __init__(self, status: int) -> None:
-        """Preserve the HTTP status for authentication decisions."""
-        super().__init__("Unexpected HTTP status")
-        self.status = status
-
-
 class RequestOptions(TypedDict, total=False):
     """Form fields and headers for a single device request."""
 
@@ -64,7 +55,7 @@ async def read(
     async with asyncio.timeout(5):
         async with client.stream(method, url, **kwargs) as response:
             if response.status_code != 200:
-                raise StatusError(response.status_code)
+                raise ValueError("Unexpected HTTP status")
             if response.headers.get("content-encoding", "identity") != "identity":
                 raise ValueError("Unexpected device response")
             body = bytearray()

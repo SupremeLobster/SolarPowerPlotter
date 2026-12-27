@@ -1,6 +1,5 @@
 """OIDC browser flows against a simulated provider with real signed ID tokens."""
 
-import asyncio
 import base64
 import hashlib
 import os
@@ -36,26 +35,27 @@ class OIDCTests(unittest.IsolatedAsyncioTestCase):
         self.claims: dict[str, object] = {}
         self.subject = "alice"
         self.status = 200
-        self.refreshes = 0
+        self.calls: list[str] = []
         self.key = KEY
         self.transport = devices.client(transport=httpx.MockTransport(self.respond))
         self.addAsyncCleanup(self.transport.aclose)
-        cfg = oidc.Config(ISSUER, BASE, "solarview", "test-only", True)
+        cfg = oidc.Config(ISSUER, BASE, "solarview", "test-only")
         self.provider = oidc.Provider(cfg, self.transport)
         self.enterContext(patch.object(solar.app.state, "oidc", self.provider, create=True))
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=solar.app), base_url=BASE)
         self.addAsyncCleanup(self.client.aclose)
 
     def respond(self, request: httpx.Request) -> httpx.Response:
-        """Enforce client authentication and issue signed codes and rotated tokens."""
+        """Enforce client authentication and issue signed ID tokens."""
         self.assertNotIn("cookie", request.headers)
         path = request.url.path
+        self.calls.append(path)
         if path == "/.well-known/openid-configuration":
             return httpx.Response(200, json=self.metadata)
         if path == "/jwks":
             return httpx.Response(200, json={"keys": [KEY.as_dict(private=False)]})
         if path == "/userinfo":
-            self.assertEqual(request.headers["authorization"], f"Bearer access-{self.refreshes}")
+            self.assertEqual(request.headers["authorization"], "Bearer access-secret")
             return httpx.Response(self.status, json={"sub": self.subject})
         self.assertEqual(path, "/token")
         self.assertEqual(
@@ -63,13 +63,10 @@ class OIDCTests(unittest.IsolatedAsyncioTestCase):
             "Basic " + base64.b64encode(b"solarview:test-only").decode(),
         )
         form = parse_qs(request.content.decode())
-        if form["grant_type"] == ["authorization_code"]:
-            self.assertEqual(form["redirect_uri"], [BASE + oidc.CALLBACK])
-            digest = hashlib.sha256(form["code_verifier"][0].encode()).digest()
-            self.assertEqual(base64.urlsafe_b64encode(digest).decode().rstrip("="), self.challenge)
-        else:
-            self.assertEqual(form["refresh_token"], [f"refresh-{self.refreshes}"])
-            self.refreshes += 1
+        self.assertEqual(form["grant_type"], ["authorization_code"])
+        self.assertEqual(form["redirect_uri"], [BASE + oidc.CALLBACK])
+        digest = hashlib.sha256(form["code_verifier"][0].encode()).digest()
+        self.assertEqual(base64.urlsafe_b64encode(digest).decode().rstrip("="), self.challenge)
         now = int(time.time())
         token = jwt.encode(
             {"alg": "RS256", "kid": "signing"},
@@ -90,8 +87,7 @@ class OIDCTests(unittest.IsolatedAsyncioTestCase):
                 "id_token": token,
                 "token_type": "Bearer",
                 "expires_in": 300,
-                "access_token": f"access-{self.refreshes}",
-                "refresh_token": f"refresh-{self.refreshes}",
+                "access_token": "access-secret",
             },
         )
 
@@ -101,7 +97,7 @@ class OIDCTests(unittest.IsolatedAsyncioTestCase):
         url = urlsplit(response.headers["location"])
         self.assertEqual(url.hostname, "auth.example.org")
         params = parse_qs(url.query)
-        self.assertEqual(params["scope"], ["openid profile offline_access"])
+        self.assertEqual(params["scope"], ["openid profile"])
         self.assertEqual(params["code_challenge_method"], ["S256"])
         self.assertEqual(params["response_type"], ["code"])
         self.assertNotIn("client_secret", params)
@@ -116,7 +112,7 @@ class OIDCTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.headers["location"], "/")
         for flag in ("Secure", "HttpOnly", "SameSite=lax", "Path=/"):
             self.assertIn(flag, response.headers["set-cookie"])
-        self.assertNotIn("access-", response.headers["set-cookie"])
+        self.assertNotIn("access-secret", response.headers["set-cookie"])
         return self.client.cookies[oidc.SESSION]
 
     async def test_access(self) -> None:
@@ -188,37 +184,37 @@ class OIDCTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertFalse(self.provider.sessions)
 
-    async def test_refresh(self) -> None:
-        """Serialize rotation and drop credentials on rejection, preserving them on outages."""
+    async def test_independent_session(self) -> None:
+        """Provider logout, token expiry and provider downtime cannot end an active session."""
         key = await self.login()
-        for n in (1, 2):
-            self.provider.sessions[key].expires = 0
-            replies = await asyncio.gather(*(self.client.get("/auth/status") for _ in range(3)))
-            self.assertTrue(all(r.status_code == 200 for r in replies))
-            self.assertEqual(self.refreshes, n)
-        self.status = 503
-        self.assertEqual((await self.client.get("/auth/status")).status_code, 503)
-        self.status = 200
-        self.assertEqual((await self.client.get("/auth/status")).status_code, 200)
-        self.status = 401
-        self.assertEqual((await self.client.get("/auth/status")).status_code, 401)
-        self.assertNotIn(key, self.provider.sessions)
+        self.assertEqual(self.calls.count("/userinfo"), 1)
+        self.calls.clear()
+        session = self.provider.sessions[key]
+        self.assertEqual(set(vars(session)), {"subject", "deadline"})
+        deadline = session.deadline
+        for status in (401, 503):
+            self.status = status
+            with patch("solarview.oidc.time", monotonic=lambda: deadline - 1):
+                for path in ("/", "/auth/status"):
+                    self.assertEqual((await self.client.get(path)).status_code, 200)
+            self.assertEqual(session.deadline, deadline)
+        self.assertEqual(self.calls, [])
 
     async def test_session_limits(self) -> None:
-        """End expired sessions and never substitute a different UserInfo identity."""
-        for case in ("deadline", "expired", "subject"):
-            key = await self.login()
-            session = self.provider.sessions[key]
-            if case == "deadline":
-                session.deadline = 0
-            elif case == "expired":
-                session.refresh = None
-                session.expires = 0
-            else:
-                self.subject = "bob"
-            self.assertEqual(await self.provider.validate(key), 401)
-            self.assertNotIn(key, self.provider.sessions)
-        self.assertEqual(self.refreshes, 0)
+        """A local deadline still denies requests even when the provider remains available."""
+        key = await self.login()
+        self.provider.sessions[key].deadline = 0
+        self.assertEqual((await self.client.get("/auth/status")).status_code, 401)
+        self.assertNotIn(key, self.provider.sessions)
+        self.assertEqual((await self.client.get("/")).headers["location"], "/login")
+
+    async def test_userinfo_required_at_login(self) -> None:
+        """Only issue a local session after successful provider validation."""
+        for status in (401, 503):
+            self.status = status
+            result = await self.client.get(await self.begin())
+            self.assertEqual(result.headers["location"], "/login?failed")
+            self.assertFalse(self.provider.sessions)
 
     def test_configuration(self) -> None:
         """Require HTTPS and client credentials, ignoring the old NAS configuration."""
@@ -229,7 +225,7 @@ class OIDCTests(unittest.IsolatedAsyncioTestCase):
             "OIDC_CLIENT_SECRET": "test-only",
         }
         with patch.dict(os.environ, config, clear=True):
-            self.assertFalse(oidc.Config.load().refresh)
+            self.assertEqual(oidc.Config.load().issuer, ISSUER)
             for name, value in (
                 ("OIDC_BASE_URL", BASE + "/path"),
                 ("OIDC_ISSUER", "http://auth.example.org"),
@@ -247,7 +243,7 @@ class OIDCTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post("/auth/logout", headers={"X-Solarview-Action": "logout"})
         self.assertEqual(response.status_code, 200)
         self.assertNotIn(oidc.SESSION, self.client.cookies)
-        self.assertEqual(await self.provider.validate(key), 401)
+        self.assertFalse(self.provider.active(key))
 
     async def test_discovery(self) -> None:
         """Fail closed on mismatched discovery or a plaintext endpoint."""

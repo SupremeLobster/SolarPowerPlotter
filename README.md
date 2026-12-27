@@ -1,18 +1,18 @@
 # Solarview 3.0.0
 
-Solarview requires a valid OpenID Connect session for every dashboard, chart, API and CSV request. All authorized users see the same read-only readings. The collector signs in to the inverter separately, even when nobody is viewing Solarview. Use a read-only inverter account and HTTPS if supported.
+Solarview requires a local session established through OpenID Connect for every dashboard, chart, API and CSV request. All authorized users see the same read-only readings. The collector signs in to the inverter separately, even when nobody is viewing Solarview. Use a read-only inverter account and HTTPS if supported.
 
 ## Runtime
 
 Solarview runs FastAPI on Uvicorn with one worker. Start the server with `python SolarPowerPlotterWeb.py` after setting the environment variables in the Compose example. A single process keeps one inverter polling loop and one SQLite writer. Multiple Uvicorn workers would each poll the same inverter.
 
-The collector and OIDC session checks use independent asynchronous HTTP clients. Each can wait for a device without blocking other requests. SQLite operations run in worker threads. The browser opens one authenticated Server-Sent Events (SSE) connection to `/api/live` for a rolling range or today. Completed dates and CSV downloads use `/api/history`. The collector starts with the FastAPI lifespan and stops before the database closes.
+The collector and OIDC sign-in flow use independent asynchronous HTTP clients. Each can wait for a device without blocking other requests. SQLite operations run in worker threads. The browser opens one authenticated Server-Sent Events (SSE) connection to `/api/live` for a rolling range or today. Completed dates and CSV downloads use `/api/history`. The collector starts with the FastAPI lifespan and stops before the database closes.
 
 ### Live updates
 
 The collector continues to query the inverter every five seconds when available. It wakes connected dashboards after committing a reading. Each stream begins with a fresh snapshot, followed by changed points, timestamps to remove and updated summary fields. The browser reconnects on transient interruptions and closes the stream when hidden, signed out or switching ranges.
 
-OIDC access is checked when the stream opens and every 15 seconds thereafter, even when the inverter is offline. After 30 seconds without a frame, the dashboard switches to saved readings and checks the session. Completed dates keep their separate OIDC check. Energy estimates still refresh about once a minute.
+The local Solarview session is checked when the stream opens and every 15 seconds thereafter, even when the inverter is offline. After 30 seconds without a frame, the dashboard switches to saved readings and checks the session. Completed dates keep their separate local session check. Energy estimates still refresh about once a minute.
 
 The reverse proxy must forward `text/event-stream` responses promptly. Disable response buffering and caching for `/api/live` and allow an idle timeout of at least 30 seconds. To verify the proxy, open the browser network panel and check that one live request stays open and receives successive events.
 
@@ -51,13 +51,13 @@ Run `node --test test_*.mjs` to check the client calculations and cache limits.
 
 | File | Responsibility |
 | --- | --- |
-| `live.py` | Notify connected dashboards, stream chart changes and revalidate OIDC sessions |
+| `live.py` | Notify connected dashboards, stream chart changes and check local session expiry |
 | `inverter.py` | Poll the inverter, parse power readings and retry after outages |
 | `storage.py` | Manage SQLite, import legacy readings and enforce retention |
 | `routes.py` | Validate request parameters and serve the read-only API |
 | `energy.py` | Integrate watts over time and determine local day boundaries |
 | `reports.py` | Summarize readings, cache charts and stream CSV exports |
-| `oidc.py` | Verify OIDC sessions and handle login and logout |
+| `oidc.py` | Verify OIDC sign-in and manage local sessions |
 | `devices.py` | Share HTTP client settings, deadlines and response size limits |
 | `i18n.py` | Load translation catalogs and choose the display language |
 
@@ -80,19 +80,21 @@ Solarview requires a confidential OIDC client. It works with qts-oidc and other 
 
 1. Serve Solarview at its own HTTPS origin through a reverse proxy to port 5000. Keep the container port private. Disable proxy caching and exclude callback query strings, cookies and authentication headers from logs.
 2. In the provider, add a confidential web application with ID `solarview`, launcher URL `https://solar.example.com/`, and exact callback `https://solar.example.com/auth/oidc/callback`. Replace the hostname with your public Solarview host. Allow the authorization code grant, query response mode, `openid profile` and only the users who should see the dashboard. All allowed users see the same readings.
-3. Enable refresh tokens and `offline_access` for the example Compose settings. Solarview requests remembered consent without forcing a prompt. To require a new sign-in at access token expiry, set `OIDC_REFRESH` to `"false"`. This setting is independent of offline viewing.
+3. Leave refresh tokens disabled. Solarview requests only `openid profile`. Existing deployments can remove `OIDC_REFRESH` and the provider's `offline_access` permission. Offline viewing uses the browser cache.
 4. Set `OIDC_ISSUER` exactly as advertised in discovery and `OIDC_BASE_URL` to the public Solarview HTTPS origin. The server must reach the discovery document, token endpoint, JWKS and UserInfo over trusted HTTPS. If needed, mount a CA bundle and set `OIDC_CA_CERT` to its container path. The browser must reach the authorization endpoint.
 5. Supply the generated client secret through `OIDC_CLIENT_SECRET`. Alternatively remove that entry from Compose, mount a read-only secret file readable by UID 10001, and set `OIDC_CLIENT_SECRET_FILE` to its container path.
 
-The [authorization code flow](https://openid.net/specs/openid-connect-core-1_0.html#CodeFlowAuth) uses [PKCE](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.1), single-use state, a nonce and a fixed callback. Solarview verifies the ID token and requires the same subject from UserInfo on sign-in and every protected request. Live streams recheck every 15 seconds. An unavailable provider blocks new readings. A rejected token ends the session.
+The [authorization code flow](https://openid.net/specs/openid-connect-core-1_0.html#CodeFlowAuth) uses [PKCE](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.1), single-use state, a nonce and a fixed callback. Solarview verifies the ID token and checks that UserInfo returns the same subject during sign-in. It then discards the provider tokens. Only an opaque handle is sent to the browser as a secure, HTTP-only host cookie.
 
-Tokens stay in memory in the single application process. Only opaque handles are sent as secure, HTTP-only host cookies. Sign-in attempts expire after five minutes. Sessions end after 12 hours at most, sooner if the provider refuses access or Solarview restarts. Each in-memory store is capped at 256 entries. **Log out** ends this browser's Solarview session and clears saved readings. The provider and other applications remain signed in, so signing in again may skip the password prompt.
+Solarview keeps the verified subject and a fixed 12-hour deadline in server memory. Requests, downloads, live streams and online reconnection check this local session. Provider session expiry, provider logout, token expiry and provider outages leave existing sessions active. New sign-ins require the provider. Removing a user's provider access blocks future logins but does not immediately revoke existing sessions. Restart Solarview to invalidate all sessions immediately.
+
+Sign-in attempts expire after five minutes. Each in-memory store holds at most 256 entries and evicts the oldest when full. **Log out** ends this browser's Solarview session and clears saved readings. The provider and other applications remain signed in, so signing in again may skip the password prompt.
 
 ### Migration from direct QTS
 
 Remove `QNAP_URL`, `QNAP_API_URL` and `QNAP_CA_CERT` from the Solarview container. The old port 9443 proxy and iframe permission are no longer needed by Solarview. Keep the existing data volume and inverter credentials. Install the updated image and reload the app online before testing offline access.
 
-Open a private window. Before login, the dashboard should show the sign-in link and `/api/history` should return 401. Sign in, verify live readings and reload. Revoke the session at qts-oidc and confirm the dashboard returns to login and downloads are denied.
+Open a private window. Before login, the dashboard should show the sign-in link and `/api/history` should return 401. Sign in, verify live readings and reload. Sign out at qts-oidc and verify that Solarview still works. Then log out in Solarview and confirm that downloads are denied.
 
 ## Run with Docker Compose
 
@@ -124,6 +126,6 @@ Serve the app at the root of a dedicated HTTPS hostname with a certificate trust
 
 Open the dashboard online once over HTTPS to save its interface and readings in that browser profile. Solarview keeps the latest energy summary, one sampled chart per viewed rolling range and up to seven recently viewed calendar days and seven daily comparisons. Unvisited ranges, CSV exports and language changes require a connection. Browser storage can be evicted or cleared. Run `node --test test_offline.mjs` with Node 22.12+ to check snapshot retention.
 
-Anyone with access to that browser profile can see saved generation data while disconnected, even after the provider session expires. Use a trusted device. The service worker only falls back to the saved dashboard when navigation fails. Login, OIDC responses, live streams and exports are never served from the cache.
+Anyone with access to that browser profile can see saved generation data while disconnected, even after the local session expires. Use a trusted device. The service worker only falls back to the saved dashboard when navigation fails. Login, OIDC responses, live streams and exports are never served from the cache.
 
-Solarview checks the OIDC session when connectivity returns and retries every 15 seconds while the offline dashboard is visible. A rejected session clears saved readings and opens login. A connection failure keeps the app in offline mode. Logging out clears readings locally right away. If disconnected, reconnect and retry logout to end the Solarview session.
+Solarview checks the local session when connectivity returns and retries every 15 seconds while the offline dashboard is visible. A rejected session clears saved readings and opens login. A connection failure keeps the app in offline mode. Logging out clears readings locally right away. If disconnected, reconnect and retry logout to end the Solarview session.

@@ -6,7 +6,6 @@ services:
       OIDC_BASE_URL: https://solar.example.com
       OIDC_CLIENT_ID: solarview
       OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:?Set the Solarview client secret}"
-      OIDC_REFRESH: "true"
       INVERTER_USER: ''
       INVERTER_URL: 'https://inverter.example/status.html'
       INVERTER_PASSWORD: ''

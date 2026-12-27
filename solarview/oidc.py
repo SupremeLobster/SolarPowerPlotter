@@ -1,6 +1,5 @@
-"""Confidential OIDC client with one-use login challenges and server-side tokens."""
+"""Confidential OIDC client with one-use login challenges and independent server-side sessions."""
 
-import asyncio
 import json
 import os
 import re
@@ -24,6 +23,7 @@ from joserfc.jwk import KeySet
 
 from . import devices
 
+SESSION_SECONDS = 12 * 60 * 60
 SESSION = "__Host-solarview-session"
 FLOW = "__Host-solarview-flow"
 CALLBACK = "/auth/oidc/callback"
@@ -55,7 +55,6 @@ class Config:
     base: str
     client_id: str
     secret: str = field(repr=False)
-    refresh: bool = False
 
     @classmethod
     def load(cls) -> Self:
@@ -73,9 +72,7 @@ class Config:
             or not secret
         ):
             raise ValueError("Check OIDC_ISSUER, OIDC_BASE_URL and OIDC client credentials")
-        return cls(
-            issuer, base, client_id, secret, os.getenv("OIDC_REFRESH", "false").lower() == "true"
-        )
+        return cls(issuer, base, client_id, secret)
 
 
 @dataclass(repr=False)
@@ -90,14 +87,10 @@ class Challenge:
 
 @dataclass(repr=False)
 class Session:
-    """Serialize refresh token rotation for concurrent requests from the same browser."""
+    """Keep only the verified identity and a fixed Solarview expiry after sign-in."""
 
     subject: str
-    access: str
-    expires: float
-    refresh: str | None
-    deadline: float = field(default_factory=lambda: time.monotonic() + 43200)
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    deadline: float = field(default_factory=lambda: time.monotonic() + SESSION_SECONDS)
 
 
 def remember[T: (Session, Challenge)](entries: dict[str, T], value: T) -> str:
@@ -122,7 +115,7 @@ def required(data: dict[str, Any], name: str) -> str:
 
 
 class Provider:
-    """Discover endpoints, verify identity and recheck access for each protected operation."""
+    """Verify identity once at sign-in and manage independent local sessions."""
 
     def __init__(self, config: Config, client: httpx.AsyncClient) -> None:
         """Share a bounded, cookie-free HTTP client across independent sessions."""
@@ -168,7 +161,7 @@ class Provider:
             redirect_uri=cfg.base + CALLBACK,
             state=flow.state,
             nonce=flow.nonce,
-            scope="openid profile" + (" offline_access" if cfg.refresh else ""),
+            scope="openid profile",
             code_challenge_method="S256",
             code_challenge=create_s256_code_challenge(flow.verifier),
         )
@@ -182,21 +175,6 @@ class Provider:
             max_age=300,
         )
         return response
-
-    async def exchange(self, **data: str) -> tuple[str, float, str | None, dict[str, Any]]:
-        """Authenticate the client with HTTP Basic and bound the access token lifetime."""
-        cfg = self.config
-        auth = httpx.BasicAuth(cfg.client_id, cfg.secret)
-        token = await self.document(self.endpoints["token_endpoint"], data=data, auth=auth)
-        if required(token, "token_type").lower() != "bearer":
-            raise ValueError("Expected a bearer token")
-        lifetime = int(token["expires_in"])
-        if lifetime <= 0:
-            raise ValueError("Expired access token")
-        refresh = (
-            required(token, "refresh_token") if cfg.refresh and "refresh_token" in token else None
-        )
-        return required(token, "access_token"), time.monotonic() + lifetime, refresh, token
 
     async def identity(self, token: dict[str, Any], nonce: str) -> str:
         """Verify the provider's RSA signature and authorization-code ID token claims."""
@@ -215,13 +193,13 @@ class Provider:
             raise ValueError("Unexpected audience")
         return required(claims, "sub")
 
-    async def matches(self, session: Session) -> bool:
+    async def matches(self, subject: str, access: str) -> bool:
         """Require the same subject from UserInfo as the verified ID token."""
         info = await self.document(
             self.endpoints["userinfo_endpoint"],
-            headers={"Authorization": "Bearer " + session.access},
+            headers={"Authorization": "Bearer " + access},
         )
-        return info.get("sub") == session.subject
+        return info.get("sub") == subject
 
     async def finish(self, request: Request) -> RedirectResponse:
         """Consume the login transaction once, validate tokens and rotate the session."""
@@ -237,57 +215,45 @@ class Provider:
             or params.get("iss", self.config.issuer) != self.config.issuer
         ):
             raise ValueError("Invalid login response")
-        access, expires, refresh, token = await self.exchange(
-            grant_type="authorization_code",
-            code=params["code"],
-            redirect_uri=self.config.base + CALLBACK,
-            code_verifier=flow.verifier,
+        token = await self.document(
+            self.endpoints["token_endpoint"],
+            auth=httpx.BasicAuth(self.config.client_id, self.config.secret),
+            data={
+                "grant_type": "authorization_code",
+                "code": params["code"],
+                "redirect_uri": self.config.base + CALLBACK,
+                "code_verifier": flow.verifier,
+            },
         )
-        session = Session(await self.identity(token, flow.nonce), access, expires, refresh)
-        if not await self.matches(session):
+        if (
+            required(token, "token_type").lower() != "bearer"
+            or int(token.get("expires_in", 1)) <= 0
+        ):
+            raise ValueError("Invalid bearer token")
+        subject = await self.identity(token, flow.nonce)
+        if not await self.matches(subject, required(token, "access_token")):
             raise ValueError("Subject mismatch")
         self.sessions.pop(request.cookies.get(SESSION, ""), None)
         response = RedirectResponse("/", 303)
         response.set_cookie(
             SESSION,
-            remember(self.sessions, session),
+            remember(self.sessions, Session(subject)),
             secure=True,
             httponly=True,
             samesite="lax",
-            max_age=43200,
+            max_age=SESSION_SECONDS,
         )
         return response
 
-    async def validate(self, handle: str) -> int:
-        """Refresh on demand, distinguish outages from denials and honor concurrent logout."""
+    def active(self, handle: str) -> bool:
+        """Check the local deadline without contacting the identity provider."""
         session = self.sessions.get(handle)
-        if not session:
-            return 401
-        async with session.lock:
-            if self.sessions.get(handle) is not session or session.deadline <= time.monotonic():
-                self.sessions.pop(handle, None)
-                return 401
-            try:
-                if session.expires <= time.monotonic() + 10 and session.refresh:
-                    access, expires, refresh, _ = await self.exchange(
-                        grant_type="refresh_token", refresh_token=session.refresh
-                    )
-                    session.access, session.expires = access, expires
-                    session.refresh = refresh or session.refresh
-                if (
-                    session.expires > time.monotonic()
-                    and await self.matches(session)
-                    and self.sessions.get(handle) is session
-                    and min(session.expires, session.deadline) > time.monotonic()
-                ):
-                    return 200
-            except devices.StatusError as exc:
-                if exc.status not in (400, 401, 403):
-                    return 503
-            except FAILURES:
-                return 503
-            self.sessions.pop(handle, None)
-            return 401
+        if session is None:
+            return False
+        if session.deadline <= time.monotonic():
+            del self.sessions[handle]
+            return False
+        return True
 
 
 async def authorize(request: Request) -> Response | None:
@@ -296,12 +262,11 @@ async def authorize(request: Request) -> Response | None:
     if path in PUBLIC or path.startswith("/static/"):
         return None
     provider: Provider = request.app.state.oidc
-    status = await provider.validate(request.cookies.get(SESSION, ""))
-    if status == 200:
+    if provider.active(request.cookies.get(SESSION, "")):
         return None
-    if path == "/" and status == 401:
+    if path == "/":
         return RedirectResponse("/login", 302)
-    return JSONResponse({"authenticated": False}, status_code=status)
+    return JSONResponse({"authenticated": False}, status_code=401)
 
 
 def protect(app: FastAPI, templates: Jinja2Templates) -> None:
